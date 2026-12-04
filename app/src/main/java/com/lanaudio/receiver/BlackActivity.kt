@@ -51,8 +51,8 @@ class BlackActivity : ComponentActivity() {
     private lateinit var footerText: TextView
     private lateinit var controls: List<ImageView>
     private lateinit var controlsRow: View
-    /** 0 = previous, 1 = play/pause, 2 = next, 3 = settings. */
-    private var focusedControl = 1
+    /** 0 = screen off, 1 = previous, 2 = play/pause, 3 = next, 4 = settings. */
+    private var focusedControl = 2
     private lateinit var timeRow: View
     private lateinit var elapsedText: TextView
     private lateinit var durationText: TextView
@@ -100,7 +100,7 @@ class BlackActivity : ComponentActivity() {
         timeRow = findViewById(R.id.timeRow)
         controlsRow = findViewById(R.id.controlsRow)
         controls = listOf(
-            findViewById(R.id.ctlPrev), findViewById(R.id.ctlPlay),
+            findViewById(R.id.ctlHide), findViewById(R.id.ctlPrev), findViewById(R.id.ctlPlay),
             findViewById(R.id.ctlNext), findViewById(R.id.ctlSettings),
         )
         elapsedText = findViewById(R.id.elapsedText)
@@ -225,7 +225,11 @@ class BlackActivity : ComponentActivity() {
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> moveControlFocus(-1)
             KeyEvent.KEYCODE_DPAD_RIGHT -> moveControlFocus(+1)
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> activateControl()
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                val wasScreenOff = focusedControl == 0
+                activateControl()
+                if (wasScreenOff) return true // screen off: don't re-show the overlay
+            }
         }
         flash()
         return true
@@ -235,7 +239,14 @@ class BlackActivity : ComponentActivity() {
 
     /** Controls that make sense right now: transport only while a phone is connected. */
     private fun availableControls(): List<Int> =
-        if (ReceiverState.status.value.client != null) listOf(0, 1, 2, 3) else listOf(3)
+        if (ReceiverState.status.value.client != null) listOf(0, 1, 2, 3, 4) else listOf(0, 4)
+
+    /** 🌙: fade to black now (also in Always mode). Any key or the next song brings it back. */
+    private fun screenOff() {
+        handler.removeCallbacks(fadeOut)
+        setOverlayVisible(false)
+        focusedControl = 2
+    }
 
     private fun moveControlFocus(delta: Int) {
         val avail = availableControls()
@@ -247,26 +258,25 @@ class BlackActivity : ComponentActivity() {
     private fun activateControl() {
         if (focusedControl !in availableControls()) focusedControl = availableControls().first()
         when (focusedControl) {
-            0 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_PREVIOUS)
-            1 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_PLAY_PAUSE)
-            2 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_NEXT)
-            3 -> openSettings()
+            0 -> screenOff()
+            1 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_PREVIOUS)
+            2 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_PLAY_PAUSE)
+            3 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_NEXT)
+            4 -> openSettings()
         }
     }
 
     private fun renderControls(s: ReceiverState.Status) {
         val connected = s.client != null
         val avail = availableControls()
-        if (focusedControl !in avail) focusedControl = if (connected) 1 else 3
+        if (focusedControl !in avail) focusedControl = if (connected) 2 else 4
         controls.forEachIndexed { i, v ->
             v.visibility = if (i in avail) View.VISIBLE else View.GONE
             val focused = i == focusedControl
             if (focused) v.setBackgroundResource(R.drawable.bg_tv_ctl_focus) else v.background = null
             v.imageTintList = ColorStateList.valueOf(getColor(if (focused) R.color.tv_title else R.color.tv_detail))
         }
-        controls[1].setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
-        // Balance the ⚙ on the right so play/pause sits exactly in the centre.
-        findViewById<View>(R.id.ctlSpacer).visibility = if (connected) View.INVISIBLE else View.GONE
+        controls[2].setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
     // ------------------------------------------------------------------ overlay
