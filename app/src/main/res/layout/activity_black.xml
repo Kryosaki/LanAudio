@@ -124,6 +124,60 @@
                         android:textColor="@color/tv_detail"
                         android:textSize="11sp" />
                 </LinearLayout>
+
+                <!-- On-screen controls: ◀▶ to choose, OK to press -->
+                <LinearLayout
+                    android:id="@+id/controlsRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <ImageView
+                        android:id="@+id/ctlPrev"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="10dp"
+                        android:layout_marginEnd="10dp"
+                        android:contentDescription="Previous track"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_prev"
+                        android:tint="@color/tv_detail" />
+                    <ImageView
+                        android:id="@+id/ctlPlay"
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
+                        android:layout_marginStart="10dp"
+                        android:layout_marginEnd="10dp"
+                        android:contentDescription="Play or pause"
+                        android:padding="14dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_play"
+                        android:tint="@color/tv_detail" />
+                    <ImageView
+                        android:id="@+id/ctlNext"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="10dp"
+                        android:layout_marginEnd="10dp"
+                        android:contentDescription="Next track"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_next"
+                        android:tint="@color/tv_detail" />
+                    <ImageView
+                        android:id="@+id/ctlSettings"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="10dp"
+                        android:layout_marginEnd="10dp"
+                        android:contentDescription="Settings"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_settings"
+                        android:tint="@color/tv_detail" />
+                </LinearLayout>
             </LinearLayout>
         </FrameLayout>
 
@@ -142,7 +196,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
         android:layout_margin="22dp"
-        android:text="Press OK for settings"
+        android:text="◀ ▶ choose   ·   OK select"
         android:textColor="@color/tv_faint"
         android:textSize="11sp" />
 

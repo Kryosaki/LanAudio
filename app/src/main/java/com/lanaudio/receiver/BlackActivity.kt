@@ -49,6 +49,10 @@ class BlackActivity : ComponentActivity() {
     private lateinit var levelLine: LevelMeterView
     private lateinit var statusDot: View
     private lateinit var footerText: TextView
+    private lateinit var controls: List<ImageView>
+    private lateinit var controlsRow: View
+    /** 0 = previous, 1 = play/pause, 2 = next, 3 = settings. */
+    private var focusedControl = 1
     private lateinit var timeRow: View
     private lateinit var elapsedText: TextView
     private lateinit var durationText: TextView
@@ -94,6 +98,11 @@ class BlackActivity : ComponentActivity() {
         statusDot = findViewById(R.id.statusDot)
         footerText = findViewById(R.id.footerText)
         timeRow = findViewById(R.id.timeRow)
+        controlsRow = findViewById(R.id.controlsRow)
+        controls = listOf(
+            findViewById(R.id.ctlPrev), findViewById(R.id.ctlPlay),
+            findViewById(R.id.ctlNext), findViewById(R.id.ctlSettings),
+        )
         elapsedText = findViewById(R.id.elapsedText)
         durationText = findViewById(R.id.durationText)
         hintText = findViewById(R.id.hintText)
@@ -203,15 +212,59 @@ class BlackActivity : ComponentActivity() {
             return true
         }
 
-        return when (keyCode) {
-            KeyEvent.KEYCODE_BACK -> super.onKeyDown(keyCode, event)
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU -> {
-                openSettings(); true
-            }
-            else -> {
-                flash(); true
-            }
+        if (keyCode == KeyEvent.KEYCODE_BACK) return super.onKeyDown(keyCode, event)
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            openSettings()
+            return true
         }
+        // While the screen is black, the first press only wakes the overlay.
+        if (overlay.alpha < 0.5f) {
+            flash()
+            return true
+        }
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> moveControlFocus(-1)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> moveControlFocus(+1)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> activateControl()
+        }
+        flash()
+        return true
+    }
+
+    // ------------------------------------------------------------------ on-screen controls
+
+    /** Controls that make sense right now: transport only while a phone is connected. */
+    private fun availableControls(): List<Int> =
+        if (ReceiverState.status.value.client != null) listOf(0, 1, 2, 3) else listOf(3)
+
+    private fun moveControlFocus(delta: Int) {
+        val avail = availableControls()
+        val i = avail.indexOf(focusedControl).let { if (it < 0) 0 else it }
+        focusedControl = avail[(i + delta).coerceIn(0, avail.size - 1)]
+        renderControls(ReceiverState.status.value)
+    }
+
+    private fun activateControl() {
+        if (focusedControl !in availableControls()) focusedControl = availableControls().first()
+        when (focusedControl) {
+            0 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_PREVIOUS)
+            1 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_PLAY_PAUSE)
+            2 -> ReceiverService.sendCommand(LanAudioProtocol.CMD_NEXT)
+            3 -> openSettings()
+        }
+    }
+
+    private fun renderControls(s: ReceiverState.Status) {
+        val connected = s.client != null
+        val avail = availableControls()
+        if (focusedControl !in avail) focusedControl = if (connected) 1 else 3
+        controls.forEachIndexed { i, v ->
+            v.visibility = if (i in avail) View.VISIBLE else View.GONE
+            val focused = i == focusedControl
+            if (focused) v.setBackgroundResource(R.drawable.bg_tv_ctl_focus) else v.background = null
+            v.imageTintList = ColorStateList.valueOf(getColor(if (focused) R.color.tv_title else R.color.tv_detail))
+        }
+        controls[1].setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
     // ------------------------------------------------------------------ overlay
@@ -292,6 +345,7 @@ class BlackActivity : ComponentActivity() {
         }
 
         levelLine.visibility = if (connected) View.VISIBLE else View.INVISIBLE
+        renderControls(s)
         if (connected && s.durationMs > 0) {
             timeRow.visibility = View.VISIBLE
             elapsedText.text = formatTime(s.positionNow())
