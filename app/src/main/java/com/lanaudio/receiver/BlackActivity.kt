@@ -265,6 +265,8 @@ class BlackActivity : ComponentActivity() {
             v.imageTintList = ColorStateList.valueOf(getColor(if (focused) R.color.tv_title else R.color.tv_detail))
         }
         controls[1].setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
+        // Balance the ⚙ on the right so play/pause sits exactly in the centre.
+        findViewById<View>(R.id.ctlSpacer).visibility = if (connected) View.INVISIBLE else View.GONE
     }
 
     // ------------------------------------------------------------------ overlay
