@@ -1,0 +1,54 @@
+<resources>
+    <string name="app_name">LAN Audio</string>
+
+    <!-- Phone -->
+    <string name="brand">LAN AUDIO</string>
+    <string name="nothing_playing">Nothing playing</string>
+    <string name="nothing_playing_sub">Play something in Limusic</string>
+    <string name="song_info_off">Song info hidden</string>
+    <string name="allow_song_info">Show song info</string>
+    <string name="allow_song_info_hint">Allow notification access so LAN Audio can show what’s playing (title, artist, artwork) here and on your TV. It doesn’t read your notifications.</string>
+    <string name="choose_tv">Choose a TV</string>
+    <string name="choose_tv_sub">Tap to pick a TV and options</string>
+    <string name="start">Start streaming</string>
+    <string name="stop">Stop streaming</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_live">Live</string>
+    <string name="status_connecting">Connecting</string>
+    <string name="status_error">Stopped</string>
+    <string name="cd_prev">Previous track</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_next">Next track</string>
+    <string name="cd_settings">TV and options</string>
+    <string name="cd_stream_toggle">Start or stop streaming</string>
+    <string name="widget_description">Now playing, playback controls and Start/Stop for LAN Audio</string>
+    <string name="section_streaming">Streaming</string>
+    <string name="mac_hint">TV MAC address (optional)</string>
+    <string name="mac_summary">Experimental: wakes the TV from standby when you press Start. Find it on the TV under Settings → Network &amp; Internet.</string>
+    <string name="wake_tv">Wake TV</string>
+    <string name="tv_volume_title">TV volume</string>
+    <string name="volume_keys_title">Phone volume buttons control the TV</string>
+    <string name="volume_keys_summary">While streaming; uses the system volume slider</string>
+    <string name="sleep_title">Sleep timer</string>
+    <string name="sleep_idle">Start streaming to set a sleep timer</string>
+    <string name="auto_stop_title">Stop when paused for</string>
+
+    <string name="sheet_title">TV and options</string>
+    <string name="section_tv">Your TV</string>
+    <string name="searching">Looking for TVs on your network…</string>
+    <string name="manual_show">Enter address manually</string>
+    <string name="manual_hide">Hide manual address</string>
+    <string name="host_hint">TV IP address</string>
+    <string name="port_hint">Port</string>
+    <string name="section_options">Options</string>
+    <string name="mute_title">Silence phone speaker</string>
+    <string name="mute_summary">Phone stays at volume 0 while streaming; restored when you stop</string>
+    <string name="battery_title">Keep streaming when locked</string>
+    <string name="battery_ok">Battery optimisation is off ✓</string>
+    <string name="battery_needed">Tap to allow — otherwise One UI may stop the stream</string>
+    <string name="song_info_title">Song info</string>
+    <string name="song_info_on">Showing title, artist and artwork ✓</string>
+    <string name="song_info_needed">Tap to allow notification access</string>
+    <string name="capture_hint">When Android asks what to share, choose “Entire screen”. Only audio is captured.</string>
+    <string name="capture_blocked">Music is playing, but the captured audio is pure silence. The playing app may block audio capture.</string>
+</resources>

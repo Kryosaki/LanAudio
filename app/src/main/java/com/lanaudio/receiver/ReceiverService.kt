@@ -1,0 +1,532 @@
+package com.lanaudio.receiver
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import com.lanaudio.protocol.PacketWriter
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import java.io.BufferedOutputStream
+import java.util.concurrent.Executors
+import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.lanaudio.protocol.LanAudioProtocol
+import com.lanaudio.R
+import com.lanaudio.protocol.PacketReader
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Foreground service (type = mediaPlayback) that:
+ *  - listens on TCP [LanAudioProtocol.DEFAULT_PORT],
+ *  - advertises itself via mDNS so the phone finds it automatically,
+ *  - feeds received PCM into [JitterBufferPlayer].
+ * A new sender connection replaces the current one (last connection wins).
+ */
+class ReceiverService : Service() {
+
+    companion object {
+        private const val TAG = "LanAudioReceiver"
+        private const val CHANNEL_ID = "receiver"
+        private const val NOTIF_ID = 1
+
+        private const val EXTRA_BOOT = "boot"
+
+        fun start(context: Context, fromBoot: Boolean = false) =
+            ContextCompat.startForegroundService(
+                context, Intent(context, ReceiverService::class.java).putExtra(EXTRA_BOOT, fromBoot)
+            )
+
+        fun stop(context: Context) =
+            context.stopService(Intent(context, ReceiverService::class.java))
+
+        /** Lets the activity change the jitter-buffer target while running. */
+        @Volatile var activePlayer: JitterBufferPlayer? = null
+            private set
+
+        @Volatile private var instance: ReceiverService? = null
+
+        /** TV remote play/pause/next/previous → the phone (which passes it on to Limusic). */
+        fun sendCommand(cmd: Int) {
+            instance?.sendToPhone(LanAudioProtocol.CODEC_COMMAND, byteArrayOf(cmd.toByte()))
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var player: JitterBufferPlayer
+    private lateinit var nsd: NsdManager
+
+    @Volatile private var closed = false
+    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var clientSocket: Socket? = null
+    private var acceptThread: Thread? = null
+    private val packets = AtomicLong()
+
+    private var registration: NsdManager.RegistrationListener? = null
+
+    // --- TV volume: phone buttons drive the TV's real (system) volume, and the TV reports back --
+    private lateinit var audioManager: AudioManager
+    /** Only this thread writes to the phone, so packets never interleave. */
+    private val reportExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var replyWriter: PacketWriter? = null
+    @Volatile private var lastReported = -1
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val stream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+            if (stream == AudioManager.STREAM_MUSIC) reportVolume()
+        }
+    }
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    private val statusTicker = object : Runnable {
+        override fun run() {
+            ReceiverState.update {
+                it.copy(
+                    bufferedMs = player.bufferedMs(),
+                    targetMs = player.targetMs,
+                    underruns = player.underruns.get(),
+                    drops = player.drops.get(),
+                    packets = packets.get(),
+                    localIp = localIpv4(),
+                    driftPpm = player.driftPpm,
+                )
+            }
+            main.postDelayed(this, 500)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        // Foreground is entered in onStartCommand, which runs right after this and knows
+        // whether this is a boot start.
+
+        nsd = getSystemService(NsdManager::class.java)
+        player = JitterBufferPlayer(ReceiverPrefs.targetMs(this), ReceiverPrefs.autoBuffer(this))
+        // Remember what auto mode learns, so the next session starts with a buffer that fits.
+        player.onTargetLearned = { v -> ReceiverPrefs.setTargetMs(applicationContext, v) }
+        activePlayer = player
+        acquireLocks()
+        instance = this
+        audioManager = getSystemService(AudioManager::class.java)
+        ContextCompat.registerReceiver(
+            this, volumeReceiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+
+        ReceiverState.update {
+            ReceiverState.Status(localIp = localIpv4(), targetMs = player.targetMs)
+        }
+        acceptThread = Thread({ acceptLoop() }, "lanaudio-accept").apply { start() }
+        main.post(statusTicker)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startInForeground(fromBoot = intent?.getBooleanExtra(EXTRA_BOOT, false) == true)
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        instance = null
+        releaseMediaSession()
+        runCatching { unregisterReceiver(volumeReceiver) }
+        reportExecutor.shutdownNow()
+        closed = true
+        main.removeCallbacks(statusTicker)
+        runCatching { serverSocket?.close() }
+        runCatching { clientSocket?.close() }
+        acceptThread?.interrupt()
+        registration?.let { runCatching { nsd.unregisterService(it) } }
+        registration = null
+        player.release()
+        activePlayer = null
+        releaseLocks()
+        ReceiverState.update { it.copy(listening = false, client = null) }
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ networking
+
+    private fun acceptLoop() {
+        val ss = try {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(LanAudioProtocol.DEFAULT_PORT))
+            }
+        } catch (e: IOException) {
+            Log.e(TAG, "Cannot listen on ${LanAudioProtocol.DEFAULT_PORT}", e)
+            ReceiverState.update { it.copy(error = "Port ${LanAudioProtocol.DEFAULT_PORT} busy: ${e.message}") }
+            return
+        }
+        serverSocket = ss
+        main.post { registerNsd(ss.localPort) }
+        ReceiverState.update { it.copy(listening = true, port = ss.localPort, error = null) }
+        Log.i(TAG, "Listening on ${ss.localPort}")
+
+        while (!closed) {
+            val s = try {
+                ss.accept()
+            } catch (e: IOException) {
+                if (closed) break
+                Log.w(TAG, "accept failed", e)
+                continue
+            }
+            // Last connection wins: drop the previous sender.
+            clientSocket?.let { runCatching { it.close() } }
+            clientSocket = s
+            Thread({ handleClient(s) }, "lanaudio-client").start()
+        }
+    }
+
+    private fun handleClient(s: Socket) {
+        val peer = s.inetAddress?.hostAddress ?: "?"
+        Log.i(TAG, "Sender connected: $peer")
+        ReceiverState.update { it.copy(client = peer) }
+        try {
+            s.tcpNoDelay = true
+            s.receiveBufferSize = 64 * 1024
+            s.soTimeout = 10_000 // the phone sends continuously (zeros when idle); 10 s of nothing = dead link
+            val reader = PacketReader(DataInputStream(BufferedInputStream(s.getInputStream(), 16 * 1024)))
+            replyWriter = PacketWriter(BufferedOutputStream(s.getOutputStream(), 1024))
+            lastReported = -1
+            sendToPhone(LanAudioProtocol.CODEC_HELLO, helloJson())
+            reportVolume() // tell the phone where the TV's volume is, so its buttons start from there
+            main.post { createMediaSession() }
+            var lastFormat = 0L
+            var meterPeak = 0
+            var meterPackets = 0
+            while (!closed && clientSocket === s) {
+                val h = reader.readHeader()
+                val buf = ByteArray(h.payloadLength)
+                reader.readPayload(buf, h.payloadLength)
+                when (h.codec) {
+                    LanAudioProtocol.CODEC_PCM16 -> Unit
+                    LanAudioProtocol.CODEC_META -> { onMeta(buf); continue }
+                    LanAudioProtocol.CODEC_ART -> { onArt(buf); continue }
+                    LanAudioProtocol.CODEC_VOLUME -> { onVolume(buf); continue }
+                    LanAudioProtocol.CODEC_HELLO -> { onHello(buf); continue }
+                    else -> continue // unknown packet type from a newer sender: skip it
+                }
+
+                val format = (h.sampleRate.toLong() shl 8) or h.channels.toLong()
+                if (format != lastFormat) {
+                    player.configure(h.sampleRate, h.channels)
+                    lastFormat = format
+                    ReceiverState.update { it.copy(sampleRate = h.sampleRate, channels = h.channels) }
+                }
+                player.enqueue(buf)
+                packets.incrementAndGet()
+
+                // Level meter for the overlay: loudest sample of the last ~100 ms.
+                val peak = peakOf(buf)
+                if (peak > meterPeak) meterPeak = peak
+                if (++meterPackets >= 10) {
+                    val level = toMeterLevel(meterPeak)
+                    ReceiverState.update { it.copy(level = level) }
+                    meterPeak = 0
+                    meterPackets = 0
+                }
+            }
+        } catch (e: IOException) {
+            Log.i(TAG, "Sender $peer disconnected: ${e.message}")
+        } finally {
+            runCatching { s.close() }
+            if (clientSocket === s) {
+                clientSocket = null
+                replyWriter = null
+                main.post { releaseMediaSession() }
+                ReceiverState.update { it.copy(versionNote = null) }
+                player.flush()
+                ReceiverState.update {
+                    it.copy(client = null, level = 0f, title = "", artist = "", source = "", art = null)
+                }
+            }
+        }
+    }
+
+    private fun onMeta(json: ByteArray) {
+        val o = runCatching { JSONObject(String(json, Charsets.UTF_8)) }.getOrNull() ?: return
+        ReceiverState.update {
+            it.copy(
+                title = o.optString("title"),
+                artist = o.optString("artist"),
+                source = o.optString("source"),
+                playing = o.optBoolean("playing"),
+                durationMs = o.optLong("duration"),
+                positionMs = o.optLong("position"),
+                positionAt = android.os.SystemClock.elapsedRealtime(),
+                speed = o.optDouble("speed", 1.0).toFloat(),
+            )
+        }
+        main.post { updateSessionMetadata() }
+    }
+
+    /**
+     * The phone asked for a volume (0..100). Normally that moves the TV's own media volume, exactly
+     * like the remote. On TVs whose volume is fixed (e.g. handled by a soundbar), fall back to our
+     * playback gain.
+     */
+    private fun onVolume(payload: ByteArray) {
+        if (payload.isEmpty()) return
+        val v = (payload[0].toInt() and 0xFF).coerceIn(0, 100)
+        if (audioManager.isVolumeFixed) {
+            player.setVolume(v)
+        } else {
+            player.setVolume(100)
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val index = (v * max + 50) / 100
+            runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0) }
+                .onFailure { Log.w(TAG, "setStreamVolume refused; using playback gain", it); player.setVolume(v) }
+        }
+        ReceiverState.update {
+            it.copy(volume = v, volumeChangedAt = android.os.SystemClock.elapsedRealtime())
+        }
+    }
+
+    private fun onArt(jpeg: ByteArray) {
+        val bmp = if (jpeg.isEmpty()) null else BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+        ReceiverState.update { it.copy(art = bmp) }
+        main.post { updateSessionMetadata() }
+    }
+
+    // ------------------------------------------------------------------ hello / version check
+
+    private fun helloJson(): ByteArray = JSONObject()
+        .put("level", LanAudioProtocol.FEATURE_LEVEL)
+        .put("version", runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull())
+        .toString().toByteArray(Charsets.UTF_8)
+
+    private fun onHello(json: ByteArray) {
+        val level = runCatching { JSONObject(String(json, Charsets.UTF_8)).optInt("level", 0) }.getOrDefault(0)
+        val note = when {
+            level < LanAudioProtocol.FEATURE_LEVEL -> "Update LAN Audio on your phone"
+            level > LanAudioProtocol.FEATURE_LEVEL -> "Update LAN Audio on this TV"
+            else -> null
+        }
+        ReceiverState.update { it.copy(versionNote = note) }
+    }
+
+    /** Writes a control packet to the phone from the single reply thread. */
+    private fun sendToPhone(codec: Int, payload: ByteArray) {
+        runCatching {
+            reportExecutor.execute {
+                val w = replyWriter ?: return@execute
+                runCatching { w.writeControl(codec, payload) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ media session (TV remote)
+
+    /**
+     * While a phone is connected, a media session makes the TV remote's play/pause/next/previous
+     * keys reach us even when this app isn't on screen; they're forwarded to the phone.
+     */
+    private var mediaSession: MediaSessionCompat? = null
+
+    private fun createMediaSession() {
+        if (mediaSession != null || closed) return
+        mediaSession = MediaSessionCompat(this, "LanAudioReceiver").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() = ReceiverService.sendCommand(LanAudioProtocol.CMD_PLAY_PAUSE)
+                override fun onPause() = ReceiverService.sendCommand(LanAudioProtocol.CMD_PLAY_PAUSE)
+                override fun onSkipToNext() = ReceiverService.sendCommand(LanAudioProtocol.CMD_NEXT)
+                override fun onSkipToPrevious() = ReceiverService.sendCommand(LanAudioProtocol.CMD_PREVIOUS)
+            })
+            setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(
+                        PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+                            PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+                    )
+                    .setState(PlaybackStateCompat.STATE_PLAYING, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
+                    .build()
+            )
+            isActive = true
+        }
+        updateSessionMetadata()
+    }
+
+    private fun updateSessionMetadata() {
+        val session = mediaSession ?: return
+        val st = ReceiverState.status.value
+        session.setMetadata(
+            MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, st.title.ifBlank { "LAN Audio" })
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, st.artist.ifBlank { st.source })
+                .apply { st.art?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) } }
+                .build()
+        )
+    }
+
+    private fun releaseMediaSession() {
+        mediaSession?.let { it.isActive = false; it.release() }
+        mediaSession = null
+    }
+
+    /** Current TV volume as 0..100. */
+    private fun currentVolumePercent(): Int {
+        if (audioManager.isVolumeFixed) return player.volumePercent
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 + max / 2) / max
+    }
+
+    /** Sends the TV's volume to the phone (on connect, and whenever it changes, e.g. via the remote). */
+    private fun reportVolume() {
+        runCatching {
+            reportExecutor.execute {
+                val w = replyWriter ?: return@execute
+                val v = currentVolumePercent()
+                if (v == lastReported) return@execute
+                lastReported = v
+                ReceiverState.update { it.copy(volume = v) }
+                runCatching { w.writeControl(LanAudioProtocol.CODEC_VOLUME, byteArrayOf(v.toByte())) }
+            }
+        }
+    }
+
+    private fun peakOf(buf: ByteArray): Int {
+        var peak = 0
+        var i = 0
+        while (i + 1 < buf.size) {
+            val sample = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toInt()
+            val a = if (sample < 0) -sample else sample
+            if (a > peak) peak = a
+            i += 2
+        }
+        return peak
+    }
+
+    private fun toMeterLevel(peak: Int): Float {
+        if (peak <= 0) return 0f
+        val db = 20.0 * kotlin.math.log10(peak / 32768.0)
+        return ((db + 50.0) / 50.0).toFloat().coerceIn(0f, 1f)
+    }
+
+    private fun registerNsd(port: Int) {
+        if (closed || registration != null) return
+        val info = NsdServiceInfo().apply {
+            serviceName = "LAN Audio – ${Build.MODEL}"
+            serviceType = LanAudioProtocol.SERVICE_TYPE
+            setPort(port)
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(info: NsdServiceInfo) {
+                Log.i(TAG, "mDNS registered as '${info.serviceName}'")
+            }
+            override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
+                Log.w(TAG, "mDNS registration failed: $errorCode")
+                main.post { registration = null }
+            }
+            override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
+            override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+        }
+        registration = listener
+        runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
+            .onFailure { Log.w(TAG, "registerService threw", it); registration = null }
+    }
+
+    private fun localIpv4(): String? = runCatching {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.getLinkProperties(cm.activeNetwork)?.linkAddresses
+            ?.map { it.address }
+            ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+            ?.hostAddress
+    }.getOrNull()
+
+    // ------------------------------------------------------------------ foreground + locks
+
+    /**
+     * At boot Android 15+ forbids starting a mediaPlayback foreground service, so a boot start uses
+     * the connectedDevice type (we're waiting for a phone on the network). Any later start —
+     * opening the app — upgrades it to mediaPlayback.
+     */
+    private var foregroundStarted = false
+
+    private fun startInForeground(fromBoot: Boolean) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Receiver", NotificationManager.IMPORTANCE_LOW)
+        )
+        val n: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_stream)
+            .setContentTitle("LAN Audio Receiver")
+            .setContentText("Listening for the phone on port ${LanAudioProtocol.DEFAULT_PORT}")
+            .setOngoing(true)
+            .setSilent(true)
+            .build()
+        val type = when {
+            Build.VERSION.SDK_INT < 29 -> 0
+            fromBoot && !foregroundStarted -> ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        }
+        try {
+            ServiceCompat.startForeground(this, NOTIF_ID, n, type)
+            foregroundStarted = true
+        } catch (e: Exception) {
+            Log.w(TAG, "startForeground($type) refused", e)
+            if (!foregroundStarted) stopSelf()
+        }
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireLocks() {
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LanAudio:receiver")
+            .apply { setReferenceCounted(false); acquire() }
+
+        val wm = applicationContext.getSystemService(WifiManager::class.java)
+        @Suppress("DEPRECATION")
+        val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        wifiLock = runCatching {
+            wm.createWifiLock(mode, "LanAudio:receiverWifi").apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+        // Some TV Wi-Fi drivers filter multicast in power-save, which hides us from mDNS browsing.
+        multicastLock = runCatching {
+            wm.createMulticastLock("LanAudio:mdns").apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+    }
+
+    private fun releaseLocks() {
+        multicastLock?.let { runCatching { if (it.isHeld) it.release() } }
+        wifiLock?.let { runCatching { if (it.isHeld) it.release() } }
+        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        multicastLock = null
+        wifiLock = null
+        wakeLock = null
+    }
+}

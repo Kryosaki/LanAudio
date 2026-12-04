@@ -1,0 +1,35 @@
+<resources>
+    <!-- Phone -->
+    <color name="bg">#000000</color>
+    <color name="surface">#0B0F13</color>
+    <color name="surface2">#11161B</color>
+    <color name="outline">#1F272F</color>
+    <color name="accent">#4FC3F7</color>
+    <color name="on_accent">#00283A</color>
+    <color name="accent_container">#0F3A4D</color>
+    <color name="text">#C3CBD3</color>
+    <color name="text_dim">#7D8893</color>
+    <color name="ok">#3DDC97</color>
+    <color name="ok_container">#11261F</color>
+    <color name="warn">#FFB547</color>
+    <color name="warn_container">#1B150B</color>
+    <color name="bad">#FF6B6B</color>
+    <color name="bad_container">#1E0E10</color>
+    <color name="idle">#59636D</color>
+    <color name="idle_container">#11161B</color>
+    <color name="ring">#2A333C</color>
+    <color name="art_bg">#0E1318</color>
+    <color name="art_stroke">#1A2129</color>
+
+    <!-- TV: deliberately dim, it sits on an otherwise black panel -->
+    <color name="tv_title">#B9C2CB</color>
+    <color name="tv_artist">#7D8893</color>
+    <color name="tv_detail">#59636D</color>
+    <color name="tv_faint">#3A444E</color>
+    <color name="tv_ok">#3FAE84</color>
+    <color name="tv_wait">#8A6D2B</color>
+    <color name="tv_bad">#8F3B3B</color>
+    <color name="tv_chip">#141A20</color>
+    <color name="tv_chip_text">#8A949E</color>
+    <color name="tv_chip_on_text">#04140E</color>
+</resources>
