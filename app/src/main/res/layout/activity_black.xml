@@ -253,7 +253,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
             android:layout_marginTop="10dp"
-            android:text="▲▼ move     ◀▶ change     OK / BACK close"
+            android:text="▲▼ move     ◀▶ or OK change     BACK close"
             android:textColor="@color/tv_detail"
             android:textSize="10sp" />
     </LinearLayout>

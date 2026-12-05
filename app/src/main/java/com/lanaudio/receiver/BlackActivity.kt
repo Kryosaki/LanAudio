@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -166,6 +167,10 @@ class BlackActivity : ComponentActivity() {
                 Updater.state.collect {
                     renderHint()
                     if (settingsOpen) renderSettings()
+                    // Say why, so a failed update isn't a mystery on a TV.
+                    if (it is Updater.State.Failed && settingsOpen) {
+                        Toast.makeText(this@BlackActivity, it.message, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -233,8 +238,8 @@ class BlackActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_DPAD_DOWN -> moveFocus(+1)
                 KeyEvent.KEYCODE_DPAD_LEFT -> changeValue(-1)
                 KeyEvent.KEYCODE_DPAD_RIGHT -> changeValue(+1)
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_MENU -> closeSettings()
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> pressOk()
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MENU -> closeSettings()
             }
             return true
         }
@@ -467,6 +472,18 @@ class BlackActivity : ComponentActivity() {
         flash()
     }
 
+    // OK runs the action rows and steps through the choices, wrapping around at the end.
+    private fun pressOk() {
+        when (focusedRow) {
+            6 -> Unit // the buffer has too many steps to cycle; use left/right
+            7, 8 -> changeValue(+1)
+            else -> {
+                val row = rows()[focusedRow]
+                changeValue(if (row.selected >= row.options.size - 1) -(row.options.size - 1) else +1)
+            }
+        }
+    }
+
     private fun moveFocus(delta: Int) {
         forgetArmed = false
         focusedRow = (focusedRow + delta).coerceIn(0, ROW_COUNT - 1)
@@ -583,19 +600,19 @@ class BlackActivity : ComponentActivity() {
     private fun pairedLabel(): String {
         val n = ReceiverPrefs.pairedPhones(this).size
         return when {
-            forgetArmed -> "▶ again to forget all"
+            forgetArmed -> "Press again to forget all"
             n == 0 -> "None"
-            else -> "$n   ▶ forget"
+            else -> "$n · Forget"
         }
     }
 
     private fun updateLabel(): String = when (val u = Updater.state.value) {
-        Updater.State.Idle, Updater.State.UpToDate -> "${Updater.currentVersion}   ▶ check"
+        Updater.State.Idle, Updater.State.UpToDate -> "${Updater.currentVersion} · Check now"
         Updater.State.Checking -> "Checking…"
-        is Updater.State.Available -> "▶ install ${u.version}"
+        is Updater.State.Available -> "Install ${u.version}"
         is Updater.State.Downloading -> "Downloading ${u.percent}%"
         Updater.State.Installing -> "Installing…"
-        is Updater.State.Failed -> "Failed   ▶ retry"
+        is Updater.State.Failed -> "Failed · Retry"
     }
 
     private fun renderHint() {
