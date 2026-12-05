@@ -104,6 +104,11 @@ class MainActivity : AppCompatActivity() {
         val autoStopChips: ChipGroup,
         val macInput: TextInputEditText,
         val updateSummary: TextView,
+        val muteGroup: View,
+        val songInfoIcon: ImageView,
+        val batteryIcon: ImageView,
+        val wakeSection: View,
+        val wakeChevron: ImageView,
     )
 
     private val permissionLauncher =
@@ -125,7 +130,8 @@ class MainActivity : AppCompatActivity() {
                         this, result.resultCode, data,
                         prefs.getString(KEY_HOST, "").orEmpty(),
                         prefs.getInt(KEY_PORT, LanAudioProtocol.DEFAULT_PORT),
-                        prefs.getBoolean(KEY_MUTE, true),
+                        // With the volume buttons on the TV, the phone is always kept silent.
+                        prefs.getBoolean(KEY_MUTE, true) || SenderPrefs.volumeKeysToTv(this),
                     )
                 )
             } else {
@@ -151,7 +157,7 @@ class MainActivity : AppCompatActivity() {
         prefs = getSharedPreferences("sender", MODE_PRIVATE)
         findViewById<LevelMeterView>(R.id.levelMeter).apply {
             segments = 1
-            litColor = getColor(R.color.tv_ok)
+            litColor = getColor(R.color.accent)
             offColor = 0xFF15191E.toInt()
         }
         statusDot = findViewById(R.id.statusDot)
@@ -170,7 +176,7 @@ class MainActivity : AppCompatActivity() {
         timeRow = findViewById(R.id.timeRow)
         elapsedText = findViewById(R.id.elapsedText)
         durationText = findViewById(R.id.durationText)
-        accent = getColor(R.color.tv_ok)
+        accent = getColor(R.color.accent)
         levelMeter.anchorStart = false
 
         setUpSeeking()
@@ -317,9 +323,10 @@ class MainActivity : AppCompatActivity() {
     private fun renderUpdate() {
         val v = sheet ?: return
         v.updateSummary.text = when (val u = Updater.state.value) {
-            Updater.State.Idle, Updater.State.UpToDate -> "Version ${Updater.currentVersion} · tap to check"
+            Updater.State.Idle -> "Version ${Updater.currentVersion} · Tap to check"
+            Updater.State.UpToDate -> "Version ${Updater.currentVersion} · Up to date"
             Updater.State.Checking -> "Checking…"
-            is Updater.State.Available -> "Version ${u.version} available · tap to install"
+            is Updater.State.Available -> "Version ${u.version} available · Tap to install"
             is Updater.State.Downloading -> "Downloading ${u.version}… ${u.percent}%"
             Updater.State.Installing -> "Installing…"
             is Updater.State.Failed -> u.message
@@ -520,6 +527,11 @@ class MainActivity : AppCompatActivity() {
             autoStopChips = v.findViewById(R.id.autoStopChips),
             macInput = v.findViewById(R.id.macInput),
             updateSummary = v.findViewById(R.id.updateSummary),
+            muteGroup = v.findViewById(R.id.muteGroup),
+            songInfoIcon = v.findViewById(R.id.songInfoIcon),
+            batteryIcon = v.findViewById(R.id.batteryIcon),
+            wakeSection = v.findViewById(R.id.wakeSection),
+            wakeChevron = v.findViewById(R.id.wakeChevron),
         )
         sheet = views
 
@@ -527,6 +539,11 @@ class MainActivity : AppCompatActivity() {
         renderUpdate()
 
         views.macInput.setText(SenderPrefs.tvMac(this))
+        v.findViewById<View>(R.id.wakeRow).setOnClickListener {
+            val open = views.wakeSection.visibility != View.VISIBLE
+            views.wakeSection.visibility = if (open) View.VISIBLE else View.GONE
+            views.wakeChevron.animate().rotation(if (open) 90f else 0f).setDuration(150).start()
+        }
         v.findViewById<View>(R.id.wakeButton).setOnClickListener {
             val mac = views.macInput.text?.toString()?.trim().orEmpty()
             if (!WakeOnLan.isValidMac(mac)) {
@@ -551,8 +568,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         views.volumeKeysSwitch.isChecked = SenderPrefs.volumeKeysToTv(this)
+        views.muteGroup.visibility = if (views.volumeKeysSwitch.isChecked) View.GONE else View.VISIBLE
         views.volumeKeysSwitch.setOnCheckedChangeListener { _, checked ->
             SenderPrefs.setVolumeKeysToTv(this, checked)
+            views.muteGroup.visibility = if (checked) View.GONE else View.VISIBLE
             if (SenderState.status.value.running) toast("Takes effect the next time you start streaming.")
         }
         v.findViewById<View>(R.id.volumeKeysRow).setOnClickListener { views.volumeKeysSwitch.toggle() }
@@ -661,10 +680,18 @@ class MainActivity : AppCompatActivity() {
         val songOk = NowPlayingTracker.hasAccess(this)
         v.songInfoSummary.setText(if (songOk) R.string.song_info_on else R.string.song_info_needed)
         v.songInfoSummary.setTextColor(getColor(if (songOk) R.color.ok else R.color.warn))
+        setRowIcon(v.songInfoIcon, songOk)
 
         val battOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         v.batterySummary.setText(if (battOk) R.string.battery_ok else R.string.battery_needed)
         v.batterySummary.setTextColor(getColor(if (battOk) R.color.ok else R.color.warn))
+        setRowIcon(v.batteryIcon, battOk)
+    }
+
+    /** A check once something is allowed, otherwise a chevron to go and allow it. */
+    private fun setRowIcon(icon: ImageView, ok: Boolean) {
+        icon.setImageResource(if (ok) R.drawable.ic_check else R.drawable.ic_chevron_right)
+        icon.imageTintList = ColorStateList.valueOf(getColor(if (ok) R.color.ok else R.color.text_dim))
     }
 
     private fun setManualVisible(v: SheetViews, visible: Boolean) {
@@ -768,7 +795,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val c = if (art == null) null else withContext(Dispatchers.Default) { ArtColors.accent(art) }
             if (accentFor !== art) return@launch
-            accent = c ?: getColor(R.color.tv_ok)
+            accent = c ?: getColor(R.color.accent)
             levelMeter.litColor = accent
             levelMeter.invalidate()
             render(SenderState.status.value)

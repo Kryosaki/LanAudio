@@ -1,0 +1,5 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:alpha="0.5" android:color="@color/pill" android:state_enabled="false" />
+    <item android:color="@color/accent" android:state_checked="true" />
+    <item android:color="@color/pill" />
+</selector>

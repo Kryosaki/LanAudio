@@ -27,17 +27,17 @@
     <string name="section_app">App</string>
     <string name="updates_title">Updates</string>
     <string name="mac_hint">TV MAC address (optional)</string>
-    <string name="mac_summary">Experimental: wakes the TV from standby when you press Start. Find it on the TV under Settings → Network &amp; Internet.</string>
+    <string name="mac_summary">Experimental. Start also sends a wake-up signal. The MAC address is on the TV under Settings, Network &amp; Internet.</string>
     <string name="wake_tv">Wake TV</string>
     <string name="tv_volume_title">TV volume</string>
-    <string name="volume_keys_title">Phone volume buttons control the TV</string>
-    <string name="volume_keys_summary">While streaming; uses the system volume slider</string>
+    <string name="volume_keys_title">Volume buttons control the TV</string>
+    <string name="volume_keys_summary">The phone stays silent while streaming</string>
     <string name="sleep_title">Sleep timer</string>
     <string name="sleep_idle">Start streaming to set a sleep timer</string>
     <string name="auto_stop_title">Stop when paused for</string>
 
-    <string name="sheet_title">TV and options</string>
-    <string name="section_tv">Your TV</string>
+    <string name="sheet_title">Settings</string>
+    <string name="section_tv">TV</string>
     <string name="searching">Looking for TVs on your network…</string>
     <string name="manual_show">Enter address manually</string>
     <string name="manual_hide">Hide manual address</string>
@@ -45,12 +45,12 @@
     <string name="port_hint">Port</string>
     <string name="section_options">Options</string>
     <string name="mute_title">Silence phone speaker</string>
-    <string name="mute_summary">Phone stays at volume 0 while streaming; restored when you stop</string>
+    <string name="mute_summary">Keeps the phone at volume 0 while streaming</string>
     <string name="battery_title">Keep streaming when locked</string>
-    <string name="battery_ok">Battery optimisation is off ✓</string>
-    <string name="battery_needed">Tap to allow — otherwise One UI may stop the stream</string>
+    <string name="battery_ok">Allowed</string>
+    <string name="battery_needed">Tap to allow, or your phone may stop streaming</string>
     <string name="song_info_title">Song info</string>
-    <string name="song_info_on">Showing title, artist and artwork ✓</string>
+    <string name="song_info_on">Showing title, artist and artwork</string>
     <string name="song_info_needed">Tap to allow notification access</string>
     <string name="capture_hint">When Android asks what to share, choose “Entire screen”. Only audio is captured.</string>
     <string name="capture_blocked">Music is playing, but the captured audio is pure silence. The playing app may block audio capture.</string>
@@ -60,4 +60,8 @@
     <string name="quality_compressed">Compressed</string>
     <string name="logs_title">Share logs</string>
     <string name="logs_summary">Saves the phone\'s log, and the TV\'s if it\'s connected</string>
+    <string name="section_playback">Playback</string>
+    <string name="section_phone">This phone</string>
+    <string name="wake_summary">Turns the TV on over the network</string>
+    <string name="wake_now">Wake now</string>
 </resources>

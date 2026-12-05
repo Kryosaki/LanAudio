@@ -115,7 +115,7 @@ class BlackActivity : ComponentActivity() {
 
         findViewById<View>(R.id.artFrame).clipToOutline = true
         levelLine.segments = 1
-        accent = getColor(R.color.tv_ok)
+        accent = getColor(R.color.accent)
         levelLine.litColor = accent
         levelLine.offColor = 0xFF15191E.toInt()
 
@@ -557,9 +557,9 @@ class BlackActivity : ComponentActivity() {
                     setPadding((10 * d).toInt(), (5 * d).toInt(), (10 * d).toInt(), (5 * d).toInt())
                     setBackgroundResource(R.drawable.bg_pill)
                     backgroundTintList = ColorStateList.valueOf(
-                        getColor(if (on) R.color.tv_ok else R.color.tv_chip)
+                        getColor(if (on) R.color.accent else R.color.tv_chip)
                     )
-                    setTextColor(getColor(if (on) R.color.tv_chip_on_text else R.color.tv_chip_text))
+                    setTextColor(getColor(if (on) R.color.on_accent else R.color.tv_chip_text))
                 }, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { marginStart = (6 * d).toInt() })
@@ -635,7 +635,7 @@ class BlackActivity : ComponentActivity() {
                 ArtColors.accent(art) to ArtColors.gradient(art)
             }
             if (artFor !== art) return@launch
-            accent = acc ?: getColor(R.color.tv_ok)
+            accent = acc ?: getColor(R.color.accent)
             artGradient = grad
             applyVisualizerColors()
             render(ReceiverState.status.value)

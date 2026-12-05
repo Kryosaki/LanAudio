@@ -4,9 +4,9 @@
     <color name="surface">#0B0F13</color>
     <color name="surface2">#11161B</color>
     <color name="outline">#1F272F</color>
-    <color name="accent">#4FC3F7</color>
-    <color name="on_accent">#00283A</color>
-    <color name="accent_container">#0F3A4D</color>
+    <color name="accent">#00FFFF</color>
+    <color name="on_accent">#002B2B</color>
+    <color name="accent_container">#003D3D</color>
     <color name="text">#C3CBD3</color>
     <color name="text_dim">#7D8893</color>
     <color name="ok">#3DDC97</color>
@@ -18,6 +18,9 @@
     <color name="idle">#59636D</color>
     <color name="idle_container">#11161B</color>
     <color name="ring">#2A333C</color>
+    <color name="divider">#141A20</color>
+    <color name="pill">#11161B</color>
+    <color name="pill_text">#8A949E</color>
     <color name="art_bg">#0E1318</color>
     <color name="art_stroke">#1A2129</color>
 

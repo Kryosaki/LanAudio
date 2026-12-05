@@ -73,7 +73,7 @@ object WidgetUpdater {
         )
         v.setTextColor(
             R.id.widgetStatus,
-            app.getColor(if (s.running && s.connected) R.color.tv_ok else R.color.idle)
+            app.getColor(if (s.running && s.connected) R.color.accent else R.color.idle)
         )
         v.setImageViewResource(R.id.widgetPlay, if (t.playing) R.drawable.ic_pause else R.drawable.ic_play)
 
