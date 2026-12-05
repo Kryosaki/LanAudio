@@ -83,6 +83,8 @@ class BlackActivity : ComponentActivity() {
     private var artGradient: IntArray? = null
     private var lastTrackKey = ""
     private var settingsOpen = false
+    /** Set by 🌙: stay black (new songs, volume changes) until a remote key is pressed. */
+    private var userDark = false
     private var focusedRow = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,16 +129,18 @@ class BlackActivity : ComponentActivity() {
                     if (s.art !== artFor) updateColors(s.art)
                     if (lastVolumeAt >= 0 && s.volumeChangedAt != lastVolumeAt) {
                         volumeShowUntil = SystemClock.elapsedRealtime() + 2_500
-                        flash()
+                        if (!userDark) flash()
                     }
                     lastVolumeAt = s.volumeChangedAt
                     render(s)
                     val trackKey = "${s.title}|${s.artist}"
                     if (s.client != lastClient) {               // connect / disconnect
                         lastClient = s.client
-                        flash()
-                    } else if (trackKey != lastTrackKey && s.title.isNotBlank()) {
-                        flash()                                 // new song
+                        if (!userDark) flash()
+                    } else if (trackKey != lastTrackKey && s.title.isNotBlank() &&
+                        !userDark && ReceiverPrefs.showOnNewSong(this@BlackActivity)
+                    ) {
+                        flash()                                 // new song (only if chosen in settings)
                     }
                     lastTrackKey = trackKey
                     if (settingsOpen) renderSettingsStats(s)
@@ -185,6 +189,8 @@ class BlackActivity : ComponentActivity() {
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
             -> return super.onKeyDown(keyCode, event)
         }
+
+        userDark = false
 
         // Remote transport keys control the music on the phone (Limusic).
         val command = when (keyCode) {
@@ -243,6 +249,7 @@ class BlackActivity : ComponentActivity() {
 
     /** 🌙: fade to black now (also in Always mode). Any key or the next song brings it back. */
     private fun screenOff() {
+        userDark = true
         handler.removeCallbacks(fadeOut)
         setOverlayVisible(false)
         focusedControl = 2
@@ -392,7 +399,7 @@ class BlackActivity : ComponentActivity() {
     private data class Row(val label: String, val options: List<String>, val selected: Int)
 
     private companion object {
-        const val ROW_COUNT = 6
+        const val ROW_COUNT = 7
     }
 
     private fun rows(): List<Row> {
@@ -402,6 +409,7 @@ class BlackActivity : ComponentActivity() {
         return listOf(
             Row("Show info", listOf("5 s", "15 s", "30 s", "1 min", "Always"),
                 ReceiverPrefs.SHOW_INFO_CHOICES.indexOf(secs).coerceAtLeast(0)),
+            Row("New song", listOf("Stay dark", "Show info"), if (ReceiverPrefs.showOnNewSong(this)) 1 else 0),
             Row("Visualizer", listOf("Off", "Wave", "Spectrum"), ReceiverPrefs.visualizer(this)),
             Row("Colours", listOf("Rainbow", "Album art"), if (ReceiverPrefs.albumColors(this)) 1 else 0),
             Row("Keep screen on", listOf("On", "Off"), if (ReceiverPrefs.keepScreenOn(this)) 0 else 1),
@@ -443,22 +451,23 @@ class BlackActivity : ComponentActivity() {
                     .coerceIn(0, choices.size - 1)
                 ReceiverPrefs.setShowInfoSec(this, choices[i])
             }
-            1 -> {
+            1 -> ReceiverPrefs.setShowOnNewSong(this, delta > 0)
+            2 -> {
                 val v = (ReceiverPrefs.visualizer(this) + delta).coerceIn(0, 2)
                 ReceiverPrefs.setVisualizer(this, v)
                 setVisualizerMode(v)
                 setOverlayVisible(true)
             }
-            2 -> {
+            3 -> {
                 ReceiverPrefs.setAlbumColors(this, delta > 0)
                 applyVisualizerColors()
             }
-            3 -> {
+            4 -> {
                 ReceiverPrefs.setKeepScreenOn(this, delta < 0)
                 applyKeepScreenOn()
             }
-            4 -> ReceiverPrefs.setStartOnBoot(this, delta < 0)
-            5 -> changeBuffer(delta)
+            5 -> ReceiverPrefs.setStartOnBoot(this, delta < 0)
+            6 -> changeBuffer(delta)
         }
         renderSettings()
     }

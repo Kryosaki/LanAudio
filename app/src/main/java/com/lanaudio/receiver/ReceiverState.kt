@@ -89,6 +89,10 @@ object ReceiverPrefs {
     fun visualizer(c: Context) = prefs(c).getInt("visualizer", 1)
     fun setVisualizer(c: Context, v: Int) = prefs(c).edit().putInt("visualizer", v).apply()
 
+    /** Light up the overlay when a new song starts (default off: the screen stays as it is). */
+    fun showOnNewSong(c: Context) = prefs(c).getBoolean("showOnNewSong", false)
+    fun setShowOnNewSong(c: Context, v: Boolean) = prefs(c).edit().putBoolean("showOnNewSong", v).apply()
+
     /** Default ON: otherwise Google TV's Ambient Mode screensaver lights the panel back up. */
     fun keepScreenOn(c: Context) = prefs(c).getBoolean("keepScreenOn", true)
     fun setKeepScreenOn(c: Context, v: Boolean) = prefs(c).edit().putBoolean("keepScreenOn", v).apply()
