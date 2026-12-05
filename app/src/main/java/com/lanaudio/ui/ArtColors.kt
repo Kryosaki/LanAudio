@@ -5,7 +5,7 @@ import android.graphics.Color
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 
-/** Picks colours from album art and tones them down for a black background. */
+/** Picks colors from album art and tones them down for a black background. */
 object ArtColors {
 
     /** Call off the main thread. */
@@ -16,7 +16,7 @@ object ArtColors {
         return tame(sw.rgb, lightness = 0.62f)
     }
 
-    // first colour repeated at the end so the scrolling gradient loops cleanly
+    // first color repeated at the end so the scrolling gradient loops cleanly
     fun gradient(art: Bitmap): IntArray? {
         val p = Palette.from(art).maximumColorCount(24).generate()
         val picks = listOfNotNull(

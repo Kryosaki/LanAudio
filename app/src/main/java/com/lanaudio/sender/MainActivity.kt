@@ -543,7 +543,7 @@ class MainActivity : AppCompatActivity() {
         sheet = views
 
         v.findViewById<View>(R.id.updateRow).setOnClickListener { onUpdateTapped() }
-        bindColours(v)
+        bindColors(v)
         tintSettings(v)
         renderUpdate()
 
@@ -890,7 +890,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun bindColours(root: View) {
+    private fun bindColors(root: View) {
         val value = root.findViewById<TextView>(R.id.accentValue)
         val row = root.findViewById<LinearLayout>(R.id.accentSwatches)
         val hexLayout = root.findViewById<TextInputLayout>(R.id.accentHexLayout)
@@ -956,7 +956,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Settings are drawn in the user's accent, so re-colour them in code whenever it changes. */
+    /** Settings are drawn in the user's accent, so re-color them in code whenever it changes. */
     private fun tintSettings(root: View) {
         val a = SenderPrefs.accent(this)
         val outline = getColor(R.color.outline)

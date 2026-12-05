@@ -4,7 +4,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import androidx.core.graphics.ColorUtils
 
-/** Helpers for the user's accent colour. */
+/** Helpers for the user's accent color. */
 object Accent {
     const val DEFAULT = 0xFF00FFFF.toInt()
 
@@ -14,7 +14,7 @@ object Accent {
         0xFFFF6FB5.toInt(), 0xFFFFA94D.toInt(), 0xFFE8EDF2.toInt(),
     )
 
-    /** "#00FFFF", "00ffff" or "#0ff". Null if it isn't a colour. */
+    /** "#00FFFF", "00ffff" or "#0ff". Null if it isn't a color. */
     fun parse(text: String): Int? {
         var hex = text.trim().removePrefix("#")
         if (hex.length == 3) hex = hex.map { "$it$it" }.joinToString("")
@@ -24,7 +24,7 @@ object Accent {
 
     fun hex(color: Int) = "#%06X".format(color and 0xFFFFFF)
 
-    /** Text or icons drawn on top of the accent: dark on light colours, white on dark ones. */
+    /** Text or icons drawn on top of the accent: dark on light colors, white on dark ones. */
     fun on(accent: Int): Int =
         if (ColorUtils.calculateLuminance(accent) > 0.35) ColorUtils.blendARGB(accent, Color.BLACK, 0.85f)
         else Color.WHITE

@@ -18,7 +18,7 @@ object ReceiverState {
         val sampleRate: Int = 0,
         val channels: Int = 0,
         val compressed: Boolean = false,
-        /** Bumped when the phone sends a new accent colour. */
+        /** Bumped when the phone sends a new accent color. */
         val styleVersion: Int = 0,
         val bufferedMs: Int = 0,
         val targetMs: Int = ReceiverPrefs.DEFAULT_TARGET_MS,
@@ -84,16 +84,16 @@ object ReceiverPrefs {
     fun startOnBoot(c: Context) = prefs(c).getBoolean("startOnBoot", true)
     fun setStartOnBoot(c: Context, v: Boolean) = prefs(c).edit().putBoolean("startOnBoot", v).apply()
 
-    /** Visualizer colours: 0 rainbow, 1 album art, 2 the phone's accent. */
+    /** Visualizer colors: 0 rainbow, 1 album art, 2 the phone's accent. */
     fun visualizerColors(c: Context) =
         prefs(c).getInt("vizColors", if (prefs(c).getBoolean("albumColors", false)) 1 else 0)
     fun setVisualizerColors(c: Context, v: Int) = prefs(c).edit().putInt("vizColors", v).apply()
 
-    /** The phone's accent colour, remembered so the TV looks right before a phone connects. */
+    /** The phone's accent color, remembered so the TV looks right before a phone connects. */
     fun accent(c: Context) = prefs(c).getInt("accent", com.lanaudio.ui.Accent.DEFAULT)
     fun setAccent(c: Context, v: Int) = prefs(c).edit().putInt("accent", v).apply()
 
-    /** Tone colours down for dark rooms. */
+    /** Tone colors down for dark rooms. */
     fun dimColors(c: Context) = prefs(c).getBoolean("dimColors", false)
     fun setDimColors(c: Context, v: Boolean) = prefs(c).edit().putBoolean("dimColors", v).apply()
 

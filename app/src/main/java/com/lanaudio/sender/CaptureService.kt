@@ -326,7 +326,7 @@ class CaptureService : Service() {
         }
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
             rec.release()
-            fail("Capture recorder failed to initialise.")
+            fail("Capture recorder failed to initialize.")
             return
         }
         record = rec

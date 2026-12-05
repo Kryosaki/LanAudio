@@ -69,11 +69,11 @@ object SpectrumAnalyzer {
         sinceLast += pcm.size / frameBytes
         if (sinceLast >= HOP) {
             sinceLast = 0
-            analyse()
+            analyze()
         }
     }
 
-    private fun analyse() {
+    private fun analyze() {
         var sq = 0f
         for (k in 0 until N) {
             val s = ring[(ringPos + k) % N]

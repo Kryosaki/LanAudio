@@ -58,9 +58,9 @@
     <string name="section_phone">This phone</string>
     <string name="wake_summary">Turns the TV on over the network</string>
     <string name="wake_now">Wake now</string>
-    <string name="section_colours">Colours</string>
-    <string name="accent_title">Accent colour</string>
-    <string name="accent_custom_hint">Custom colour, like #00FFFF</string>
+    <string name="section_colors">Colors</string>
+    <string name="accent_title">Accent color</string>
+    <string name="accent_custom_hint">Custom color, like #00FFFF</string>
     <string name="album_accent_title">Match album art</string>
-    <string name="album_accent_summary">The main screen takes its colour from the artwork when a song has some</string>
+    <string name="album_accent_summary">The main screen takes its color from the artwork when a song has some</string>
 </resources>

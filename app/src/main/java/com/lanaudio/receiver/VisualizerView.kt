@@ -18,7 +18,7 @@ import kotlin.math.sin
 
 /**
  * Wave or spectrum visualizer driven by [SpectrumAnalyzer], drawn with a slowly scrolling
- * gradient (rainbow, or album colours via [colors]).
+ * gradient (rainbow, or album colors via [colors]).
  */
 class VisualizerView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
@@ -100,7 +100,7 @@ class VisualizerView @JvmOverloads constructor(
         val e = if (fresh) SpectrumAnalyzer.energy else 0f
         energy += (e - energy) * 0.1f
 
-        // Colours flow left to right, about one screen width every 6 s, a little faster when loud.
+        // Colors flow left to right, about one screen width every 6 s, a little faster when loud.
         colorShift = (colorShift + (dt * width / 6.0 * (0.7 + 0.8 * energy)).toFloat()) % width
         shaderMatrix.setTranslate(colorShift, 0f)
         shader?.setLocalMatrix(shaderMatrix)

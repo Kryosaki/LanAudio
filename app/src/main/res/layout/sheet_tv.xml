@@ -429,7 +429,7 @@
         <TextView
             style="@style/LanAudio.SectionLabel"
             android:layout_marginStart="4dp"
-            android:text="@string/section_colours" />
+            android:text="@string/section_colors" />
 
         <LinearLayout
             style="@style/LanAudio.Section"

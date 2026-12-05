@@ -448,7 +448,7 @@ class BlackActivity : ComponentActivity() {
                 ReceiverPrefs.SHOW_INFO_CHOICES.indexOf(secs).coerceAtLeast(0)),
             Row("New song", listOf("Stay dark", "Show info"), if (ReceiverPrefs.showOnNewSong(this)) 1 else 0),
             Row("Visualizer", listOf("Off", "Wave", "Spectrum"), ReceiverPrefs.visualizer(this)),
-            Row("Colours", listOf("Rainbow", "Album art", "Accent"), ReceiverPrefs.visualizerColors(this)),
+            Row("Colors", listOf("Rainbow", "Album art", "Accent"), ReceiverPrefs.visualizerColors(this)),
             Row("Brightness", listOf("Normal", "Dim"), if (ReceiverPrefs.dimColors(this)) 1 else 0),
             Row("Keep screen on", listOf("On", "Off"), if (ReceiverPrefs.keepScreenOn(this)) 0 else 1),
             Row("Start with TV", listOf("On", "Off"), if (ReceiverPrefs.startOnBoot(this)) 0 else 1),
@@ -656,7 +656,7 @@ class BlackActivity : ComponentActivity() {
 
     private fun dimmed(c: Int) = if (ReceiverPrefs.dimColors(this)) Accent.dim(c, 0.4f) else c
 
-    /** The phone's accent, or the album's colour when the visualizer follows the album art. */
+    /** The phone's accent, or the album's color when the visualizer follows the album art. */
     private fun baseAccent(): Int {
         val art = artAccent.takeIf { ReceiverPrefs.visualizerColors(this) == 1 }
         return dimmed(art ?: ReceiverPrefs.accent(this))

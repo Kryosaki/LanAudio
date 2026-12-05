@@ -34,7 +34,7 @@ object SenderPrefs {
     fun accent(c: Context) = p(c).getInt("accent", com.lanaudio.ui.Accent.DEFAULT)
     fun setAccent(c: Context, v: Int) = p(c).edit().putInt("accent", v).apply()
 
-    /** Main screen takes its colour from the album art when there is some. */
+    /** Main screen takes its color from the album art when there is some. */
     fun albumAccent(c: Context) = p(c).getBoolean("album_accent", true)
     fun setAlbumAccent(c: Context, v: Boolean) = p(c).edit().putBoolean("album_accent", v).apply()
 

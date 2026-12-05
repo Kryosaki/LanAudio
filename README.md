@@ -70,7 +70,7 @@ Other things on the phone side:
 - **Audio quality:** Lossless (about 1.5 Mbit/s) or Compressed (Opus at 160 kbit/s). Compressed is worth trying if the audio skips on Wi-Fi.
 - **Share logs:** collects the phone's log and, if a TV is connected, the TV's too, and opens the share sheet. Handy when something goes wrong on the TV.
 
-On the TV, any arrow key shows the overlay, and OK opens the on-screen controls and settings. Media keys on the remote control the phone's player. The settings cover how long the info stays up, whether new songs light the screen, the visualizer, colours, keeping the screen on, starting on boot, the latency buffer, paired phones, and updates.
+On the TV, any arrow key shows the overlay, and OK opens the on-screen controls and settings. Media keys on the remote control the phone's player. The settings cover how long the info stays up, whether new songs light the screen, the visualizer, colors, keeping the screen on, starting on boot, the latency buffer, paired phones, and updates.
 
 If the TV's IP changes (for example when you switch it from Wi-Fi to Ethernet), the phone looks for it by name and reconnects.
 
