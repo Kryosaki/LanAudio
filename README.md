@@ -19,7 +19,7 @@ https://github.com/Kryosaki/LanAudio/releases/latest/download/LanAudio.apk
 **On the TV:** the easiest way is the free [Downloader](https://www.aftvnews.com/downloader/) app from the Google Play Store.
 
 1. Install Downloader on the TV and open it.
-2. Type the link above into its address box and press Go.
+2. Enter the code **5248105** in its address box and press Go. (Typing the full link above works too.)
 3. Allow Downloader to install apps when the TV asks (Settings, Apps, Security & restrictions, Unknown sources).
 4. Install LAN Audio, then open it from the Apps row.
 
