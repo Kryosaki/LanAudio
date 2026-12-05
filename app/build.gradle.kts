@@ -5,7 +5,7 @@ plugins {
 
 // Version: CI passes -PappVersion=2.4.0 from the release tag; local builds use the default below.
 // versionCode is derived from it (2.4.0 → 20400) so the in-app updater can compare versions.
-val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: "2.3.0"
+val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: "2.4.1"
 val appVersionCode = appVersion.split(".").map { it.toIntOrNull() ?: 0 }.let { p ->
     (p.getOrElse(0) { 0 } * 10000) + (p.getOrElse(1) { 0 } * 100) + p.getOrElse(2) { 0 }
 }
@@ -26,11 +26,24 @@ android {
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
     }
 
+    signingConfigs {
+        // GitHub Actions points LANAUDIO_KEYSTORE at your debug keystore (from the repo secret),
+        // so its builds are signed exactly like the ones Android Studio makes on your PC.
+        System.getenv("LANAUDIO_KEYSTORE")?.let { path ->
+            create("ci") {
+                storeFile = file(path)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             // Signed with the debug key so the release APK can be sideloaded directly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("ci") ?: signingConfigs.getByName("debug")
         }
     }
 

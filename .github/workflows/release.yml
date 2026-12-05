@@ -50,14 +50,22 @@ jobs:
           if [ -z "$KEYSTORE_B64" ]; then
             echo "Missing secret DEBUG_KEYSTORE_BASE64 — see README, 'Updates from GitHub'."; exit 1
           fi
-          mkdir -p ~/.android
-          echo "$KEYSTORE_B64" | base64 --decode > ~/.android/debug.keystore
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/debug.keystore"
+          echo "LANAUDIO_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
+          # Not secret: the certificate fingerprint, to compare with the APKs on your devices.
+          keytool -list -v -keystore "$RUNNER_TEMP/debug.keystore" -storepass android | grep -m1 "SHA256:"
 
       - name: Build release APK
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :app:assembleRelease -PappVersion=${{ steps.ver.outputs.version }}
           cp app/build/outputs/apk/release/app-release.apk "LanAudio.apk"
+          # Fail rather than publish an APK signed with some other key.
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          WANT=$(keytool -list -v -keystore "$LANAUDIO_KEYSTORE" -storepass android | grep -m1 "SHA256:" | sed 's/.*SHA256: //; s/://g' | tr 'A-F' 'a-f')
+          GOT=$("$APKSIGNER" verify --print-certs LanAudio.apk | grep -m1 "SHA-256 digest" | sed 's/.*: //')
+          echo "keystore $WANT"; echo "apk      $GOT"
+          [ "$WANT" = "$GOT" ] || { echo "APK isn't signed with the keystore from the secret"; exit 1; }
 
       - name: Attach APK to the release
         if: github.event_name == 'release'
