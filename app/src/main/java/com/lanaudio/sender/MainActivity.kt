@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -15,8 +16,11 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -38,15 +42,18 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.lanaudio.AppLogs
 import com.lanaudio.R
 import com.lanaudio.protocol.LanAudioProtocol
+import com.lanaudio.ui.Accent
 import com.lanaudio.ui.ArtColors
 import com.lanaudio.ui.LevelMeterView
 import com.lanaudio.update.Updater
@@ -157,7 +164,7 @@ class MainActivity : AppCompatActivity() {
         prefs = getSharedPreferences("sender", MODE_PRIVATE)
         findViewById<LevelMeterView>(R.id.levelMeter).apply {
             segments = 1
-            litColor = getColor(R.color.accent)
+            litColor = SenderPrefs.accent(this@MainActivity)
             offColor = 0xFF15191E.toInt()
         }
         statusDot = findViewById(R.id.statusDot)
@@ -176,7 +183,7 @@ class MainActivity : AppCompatActivity() {
         timeRow = findViewById(R.id.timeRow)
         elapsedText = findViewById(R.id.elapsedText)
         durationText = findViewById(R.id.durationText)
-        accent = getColor(R.color.accent)
+        accent = SenderPrefs.accent(this)
         levelMeter.anchorStart = false
 
         setUpSeeking()
@@ -536,6 +543,8 @@ class MainActivity : AppCompatActivity() {
         sheet = views
 
         v.findViewById<View>(R.id.updateRow).setOnClickListener { onUpdateTapped() }
+        bindColours(v)
+        tintSettings(v)
         renderUpdate()
 
         views.macInput.setText(SenderPrefs.tvMac(this))
@@ -579,13 +588,16 @@ class MainActivity : AppCompatActivity() {
         val s0 = SenderState.status.value
         views.sleepChips.check(
             when {
+                !s0.running -> when (SenderPrefs.pendingSleep(this)) {
+                    30 -> R.id.sleep30; 60 -> R.id.sleep60; 90 -> R.id.sleep90; -1 -> R.id.sleepEnd
+                    else -> R.id.sleepOff
+                }
                 s0.sleepEndOfSong -> R.id.sleepEnd
                 s0.sleepAt > 0 -> sleepChipFor(s0.sleepAt)
                 else -> R.id.sleepOff
             }
         )
         views.sleepChips.setOnCheckedStateChangeListener { _, ids ->
-            if (!SenderState.status.value.running) return@setOnCheckedStateChangeListener
             val minutes = when (ids.firstOrNull()) {
                 R.id.sleep30 -> 30
                 R.id.sleep60 -> 60
@@ -593,7 +605,13 @@ class MainActivity : AppCompatActivity() {
                 R.id.sleepEnd -> -1
                 else -> 0
             }
-            startService(CaptureService.valueIntent(this, CaptureService.ACTION_SLEEP, minutes))
+            if (SenderState.status.value.running) {
+                startService(CaptureService.valueIntent(this, CaptureService.ACTION_SLEEP, minutes))
+            } else {
+                // Not streaming yet: remember it, and the timer starts with the stream.
+                SenderPrefs.setPendingSleep(this, minutes)
+                renderSleepSummary(views)
+            }
         }
 
         views.autoStopChips.check(
@@ -670,11 +688,11 @@ class MainActivity : AppCompatActivity() {
             }
             v.list.addView(card)
         }
+        tintSettings(v.list)
         if (receivers.isEmpty() && !host.isNullOrEmpty()) setManualVisible(v, true)
         v.hostInput.isEnabled = !running
         v.portInput.isEnabled = !running
         v.muteSwitch.isEnabled = !running
-        for (i in 0 until v.sleepChips.childCount) v.sleepChips.getChildAt(i).isEnabled = running
         renderSleepSummary(v)
 
         val songOk = NowPlayingTracker.hasAccess(this)
@@ -756,7 +774,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderSleepSummary(v: SheetViews) {
         val s = SenderState.status.value
         v.sleepSummary.text = when {
-            !s.running -> getString(R.string.sleep_idle)
+            !s.running -> if (SenderPrefs.pendingSleep(this) != 0) "Starts with streaming" else "Off"
             else -> sleepLeftText(s)?.let { "Stops in $it" } ?: "Off"
         }
     }
@@ -789,13 +807,14 @@ class MainActivity : AppCompatActivity() {
         return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
     }
 
-    private fun updateAccent(art: Bitmap?) {
-        if (art === accentFor) return
+    private fun updateAccent(art: Bitmap?, force: Boolean = false) {
+        if (art === accentFor && !force) return
         accentFor = art
+        val fromArt = art != null && SenderPrefs.albumAccent(this)
         lifecycleScope.launch {
-            val c = if (art == null) null else withContext(Dispatchers.Default) { ArtColors.accent(art) }
+            val c = if (!fromArt) null else withContext(Dispatchers.Default) { ArtColors.accent(art!!) }
             if (accentFor !== art) return@launch
-            accent = c ?: getColor(R.color.accent)
+            accent = c ?: SenderPrefs.accent(this@MainActivity)
             levelMeter.litColor = accent
             levelMeter.invalidate()
             render(SenderState.status.value)
@@ -865,6 +884,116 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent.createChooser(send, "Share logs"))
             } finally {
                 sharingLogs = false
+            }
+        }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun bindColours(root: View) {
+        val value = root.findViewById<TextView>(R.id.accentValue)
+        val row = root.findViewById<LinearLayout>(R.id.accentSwatches)
+        val hexLayout = root.findViewById<TextInputLayout>(R.id.accentHexLayout)
+        val hex = root.findViewById<TextInputEditText>(R.id.accentHex)
+        val albumSwitch = root.findViewById<MaterialSwitch>(R.id.albumAccentSwitch)
+
+        fun showSwatches() {
+            val current = SenderPrefs.accent(this)
+            value.text = Accent.hex(current)
+            row.removeAllViews()
+            for (c in Accent.PRESETS) {
+                val dot = View(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(c)
+                        if (c == current) setStroke(dp(3), getColor(R.color.text))
+                    }
+                    contentDescription = Accent.hex(c)
+                    setOnClickListener {
+                        hex.setText("")
+                        applyAccent(c, root)
+                        showSwatches()
+                    }
+                }
+                val cell = FrameLayout(this)
+                cell.addView(dot, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(40), 1f))
+            }
+        }
+        showSwatches()
+
+        hex.doAfterTextChanged { text ->
+            val s = text?.toString().orEmpty()
+            if (s.isBlank()) { hexLayout.error = null; return@doAfterTextChanged }
+            val c = Accent.parse(s)
+            when {
+                c != null -> {
+                    hexLayout.error = null
+                    applyAccent(c, root)
+                    showSwatches()
+                }
+                s.removePrefix("#").length >= 6 -> hexLayout.error = "Use six hex digits, like #00FFFF"
+                else -> hexLayout.error = null
+            }
+        }
+
+        albumSwitch.isChecked = SenderPrefs.albumAccent(this)
+        albumSwitch.setOnCheckedChangeListener { _, checked ->
+            SenderPrefs.setAlbumAccent(this, checked)
+            updateAccent(accentFor, force = true)
+        }
+        root.findViewById<View>(R.id.albumAccentRow).setOnClickListener { albumSwitch.toggle() }
+    }
+
+    private fun applyAccent(color: Int, sheetRoot: View) {
+        if (color == SenderPrefs.accent(this)) return
+        SenderPrefs.setAccent(this, color)
+        tintSettings(sheetRoot)
+        updateAccent(accentFor, force = true)
+        WidgetUpdater.update(this)
+        if (SenderState.status.value.running) {
+            startService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STYLE))
+        }
+    }
+
+    /** Settings are drawn in the user's accent, so re-colour them in code whenever it changes. */
+    private fun tintSettings(root: View) {
+        val a = SenderPrefs.accent(this)
+        val outline = getColor(R.color.outline)
+        val idle = getColor(R.color.idle)
+        fun walk(v: View) {
+            when (v) {
+                is Chip -> {
+                    v.chipBackgroundColor = Accent.pillBackground(a, getColor(R.color.pill))
+                    v.setTextColor(Accent.pillText(a, getColor(R.color.pill_label), idle))
+                }
+                is MaterialSwitch -> {
+                    v.trackTintList = Accent.checked(a, outline)
+                    v.thumbTintList = Accent.checked(Accent.on(a), idle)
+                }
+                is Slider -> {
+                    v.trackActiveTintList = ColorStateList.valueOf(a)
+                    v.thumbTintList = ColorStateList.valueOf(a)
+                    v.haloTintList = ColorStateList.valueOf(Accent.container(a))
+                }
+                is CircularProgressIndicator -> v.setIndicatorColor(a)
+                is MaterialButton -> v.setTextColor(a)
+                is MaterialCardView -> {
+                    v.setStrokeColor(Accent.checked(a, outline))
+                    v.checkedIconTint = ColorStateList.valueOf(a)
+                }
+                is TextInputLayout -> {
+                    v.boxStrokeColor = a
+                    v.hintTextColor = ColorStateList.valueOf(a)
+                }
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+        root.findViewById<TextView>(R.id.manualToggle)?.setTextColor(a)
+        root.findViewById<LinearLayout>(R.id.discoveredList)?.let { list ->
+            for (i in 0 until list.childCount) {
+                list.getChildAt(i).findViewById<ImageView>(R.id.receiverIcon)?.imageTintList = ColorStateList.valueOf(a)
             }
         }
     }

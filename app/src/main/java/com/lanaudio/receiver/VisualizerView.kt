@@ -28,7 +28,7 @@ class VisualizerView @JvmOverloads constructor(
         const val MODE_OFF = 0
         const val MODE_WAVE = 1
         const val MODE_SPECTRUM = 2
-        private val RAINBOW = intArrayOf(
+        val RAINBOW = intArrayOf(
             0xFFFF5F6D.toInt(), 0xFFFFC371.toInt(), 0xFF7CF29C.toInt(),
             0xFF4FC3F7.toInt(), 0xFFA78BFA.toInt(), 0xFFFF5F6D.toInt(),
         )

@@ -87,6 +87,7 @@ class CaptureService : Service() {
         const val ACTION_SET_VOLUME = "com.lanaudio.sender.action.SET_VOLUME"
         const val ACTION_SLEEP = "com.lanaudio.sender.action.SLEEP"
         const val ACTION_PAIR = "com.lanaudio.sender.action.PAIR"
+        const val ACTION_STYLE = "com.lanaudio.sender.action.STYLE"
         const val EXTRA_CODE = "code"
         /** Volume percent, or sleep minutes (0 = off, -1 = end of song). */
         const val EXTRA_VALUE = "value"
@@ -167,6 +168,7 @@ class CaptureService : Service() {
     @Volatile private var metaJson: ByteArray = ByteArray(0)
     @Volatile private var artJpeg: ByteArray = ByteArray(0)
     private val metaDirty = AtomicBoolean(true)
+    private val styleDirty = AtomicBoolean(true)
     @Volatile private var pendingPair: ByteArray? = null
     @Volatile private var tvPlaysOpus = false
     @Volatile private var tvSendsLogs = false
@@ -227,6 +229,7 @@ class CaptureService : Service() {
             ACTION_PREV -> NowPlayingTracker.previous()
             ACTION_SET_VOLUME -> setTvVolume(intent.getIntExtra(EXTRA_VALUE, 100), fromSlider = true)
             ACTION_SLEEP -> setSleep(intent.getIntExtra(EXTRA_VALUE, 0))
+            ACTION_STYLE -> styleDirty.set(true)
             ACTION_PAIR -> intent.getStringExtra(EXTRA_CODE)?.let { code ->
                 pendingPair = JSONObject().put("code", code).toString().toByteArray(Charsets.UTF_8)
             }
@@ -330,6 +333,11 @@ class CaptureService : Service() {
 
         acquireLocks()
         if (muteLocal) muteLocalOutput()
+        // A sleep timer picked before Start begins counting now.
+        SenderPrefs.pendingSleep(this).takeIf { it != 0 }?.let { minutes ->
+            SenderPrefs.setPendingSleep(this, 0)
+            mainHandler.post { setSleep(minutes) }
+        }
 
         queue.clear()
         dropped.set(0)
@@ -512,6 +520,7 @@ class CaptureService : Service() {
                 queue.clear() // drop stale audio
                 metaDirty.set(true)
                 artDirty.set(true)
+                styleDirty.set(true)
 
                 val writer = PacketWriter(BufferedOutputStream(s.getOutputStream(), 8 * 1024))
                 tvPlaysOpus = false
@@ -532,6 +541,10 @@ class CaptureService : Service() {
                 var lastStatus = 0L
                 while (running.get()) {
                     if (metaDirty.getAndSet(false)) writer.writeControl(LanAudioProtocol.CODEC_META, metaJson)
+                    if (styleDirty.getAndSet(false)) {
+                        val style = JSONObject().put("accent", SenderPrefs.accent(this))
+                        writer.writeControl(LanAudioProtocol.CODEC_STYLE, style.toString().toByteArray(Charsets.UTF_8))
+                    }
                     if (artDirty.getAndSet(false)) writer.writeControl(LanAudioProtocol.CODEC_ART, artJpeg)
                     pendingPair?.let {
                         pendingPair = null

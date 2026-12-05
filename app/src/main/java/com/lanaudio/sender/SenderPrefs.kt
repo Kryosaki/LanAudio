@@ -31,6 +31,17 @@ object SenderPrefs {
 
     // minutes paused before we stop; 0 = never
     val AUTO_STOP_CHOICES = intArrayOf(0, 10, 30)
+    fun accent(c: Context) = p(c).getInt("accent", com.lanaudio.ui.Accent.DEFAULT)
+    fun setAccent(c: Context, v: Int) = p(c).edit().putInt("accent", v).apply()
+
+    /** Main screen takes its colour from the album art when there is some. */
+    fun albumAccent(c: Context) = p(c).getBoolean("album_accent", true)
+    fun setAlbumAccent(c: Context, v: Boolean) = p(c).edit().putBoolean("album_accent", v).apply()
+
+    /** Sleep timer picked before streaming started; applied on Start. Minutes, -1 = end of song. */
+    fun pendingSleep(c: Context) = p(c).getInt("pending_sleep", 0)
+    fun setPendingSleep(c: Context, v: Int) = p(c).edit().putInt("pending_sleep", v).apply()
+
     /** Send Opus instead of PCM (TV must support it). */
     fun compressed(c: Context) = p(c).getBoolean("compressed", false)
     fun setCompressed(c: Context, v: Boolean) = p(c).edit().putBoolean("compressed", v).apply()

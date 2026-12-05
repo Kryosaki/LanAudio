@@ -277,6 +277,7 @@ class ReceiverService : Service() {
                 when (h.codec) {
                     LanAudioProtocol.CODEC_PCM16, LanAudioProtocol.CODEC_OPUS -> Unit
                     LanAudioProtocol.CODEC_LOGS -> { sendLogs(); continue }
+                    LanAudioProtocol.CODEC_STYLE -> { onStyle(buf); continue }
                     LanAudioProtocol.CODEC_META -> { onMeta(buf); continue }
                     LanAudioProtocol.CODEC_ART -> { onArt(buf); continue }
                     LanAudioProtocol.CODEC_VOLUME -> { onVolume(buf); continue }
@@ -381,6 +382,15 @@ class ReceiverService : Service() {
         .put("opus", opusDecoding)
         .put("logs", true)
         .put("version", runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull())
+
+    private fun onStyle(json: ByteArray) {
+        val obj = runCatching { JSONObject(String(json, Charsets.UTF_8)) }.getOrNull() ?: return
+        if (!obj.has("accent")) return
+        val accent = obj.optInt("accent") or 0xFF000000.toInt()
+        if (accent == ReceiverPrefs.accent(this)) return
+        ReceiverPrefs.setAccent(this, accent)
+        ReceiverState.update { it.copy(styleVersion = it.styleVersion + 1) }
+    }
 
     /** Our own log, for the phone's "Share logs". */
     private fun sendLogs() {

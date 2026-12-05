@@ -1,15 +1,12 @@
 <resources>
     <string name="app_name">LAN Audio</string>
 
-    <!-- Phone -->
-    <string name="brand">LAN AUDIO</string>
     <string name="nothing_playing">Nothing playing</string>
     <string name="nothing_playing_sub">Play something in your music app</string>
     <string name="song_info_off">Song info hidden</string>
     <string name="allow_song_info">Show song info</string>
     <string name="allow_song_info_hint">Allow notification access so LAN Audio can show what’s playing (title, artist, artwork) here and on your TV. It doesn’t read your notifications.</string>
     <string name="choose_tv">Choose a TV</string>
-    <string name="choose_tv_sub">Tap to pick a TV and options</string>
     <string name="start">Start streaming</string>
     <string name="stop">Stop streaming</string>
     <string name="status_ready">Ready</string>
@@ -23,7 +20,6 @@
     <string name="cd_settings">TV and options</string>
     <string name="cd_stream_toggle">Start or stop streaming</string>
     <string name="widget_description">Now playing, playback controls and Start/Stop for LAN Audio</string>
-    <string name="section_streaming">Streaming</string>
     <string name="section_app">App</string>
     <string name="updates_title">Updates</string>
     <string name="mac_hint">TV MAC address (optional)</string>
@@ -33,7 +29,6 @@
     <string name="volume_keys_title">Volume buttons control the TV</string>
     <string name="volume_keys_summary">The phone stays silent while streaming</string>
     <string name="sleep_title">Sleep timer</string>
-    <string name="sleep_idle">Start streaming to set a sleep timer</string>
     <string name="auto_stop_title">Stop when paused for</string>
 
     <string name="sheet_title">Settings</string>
@@ -43,7 +38,6 @@
     <string name="manual_hide">Hide manual address</string>
     <string name="host_hint">TV IP address</string>
     <string name="port_hint">Port</string>
-    <string name="section_options">Options</string>
     <string name="mute_title">Silence phone speaker</string>
     <string name="mute_summary">Keeps the phone at volume 0 while streaming</string>
     <string name="battery_title">Keep streaming when locked</string>
@@ -64,4 +58,9 @@
     <string name="section_phone">This phone</string>
     <string name="wake_summary">Turns the TV on over the network</string>
     <string name="wake_now">Wake now</string>
+    <string name="section_colours">Colours</string>
+    <string name="accent_title">Accent colour</string>
+    <string name="accent_custom_hint">Custom colour, like #00FFFF</string>
+    <string name="album_accent_title">Match album art</string>
+    <string name="album_accent_summary">The main screen takes its colour from the artwork when a song has some</string>
 </resources>

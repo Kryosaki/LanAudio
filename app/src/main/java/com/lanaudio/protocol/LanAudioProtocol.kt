@@ -44,6 +44,8 @@ object LanAudioProtocol {
     const val CODEC_PAIR = 0x15
     /** TV -> phone, one byte (CMD_*). */
     const val CODEC_COMMAND = 0x14
+    /** Phone -> TV: {"accent"}, the user's colour as an ARGB int. Sent on connect and on change. */
+    const val CODEC_STYLE = 0x17
     /** Phone -> TV: empty, asks for logs. TV -> phone: its log as UTF-8 text. */
     const val CODEC_LOGS = 0x16
     const val CMD_PLAY_PAUSE = 1

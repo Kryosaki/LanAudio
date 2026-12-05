@@ -25,6 +25,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.lanaudio.R
 import com.lanaudio.protocol.LanAudioProtocol
+import com.lanaudio.ui.Accent
 import com.lanaudio.ui.ArtColors
 import com.lanaudio.ui.LevelMeterView
 import com.lanaudio.update.Updater
@@ -115,7 +116,7 @@ class BlackActivity : ComponentActivity() {
 
         findViewById<View>(R.id.artFrame).clipToOutline = true
         levelLine.segments = 1
-        accent = getColor(R.color.accent)
+        accent = baseAccent()
         levelLine.litColor = accent
         levelLine.offColor = 0xFF15191E.toInt()
 
@@ -136,6 +137,10 @@ class BlackActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 ReceiverState.status.collect { s ->
                     if (s.art !== artFor) updateColors(s.art)
+                    if (s.styleVersion != styleVersion) {
+                        styleVersion = s.styleVersion
+                        refreshColors()
+                    }
                     if (lastVolumeAt >= 0 && s.volumeChangedAt != lastVolumeAt) {
                         volumeShowUntil = SystemClock.elapsedRealtime() + 2_500
                         if (!userDark) flash()
@@ -431,7 +436,7 @@ class BlackActivity : ComponentActivity() {
     private data class Row(val label: String, val options: List<String>, val selected: Int)
 
     private companion object {
-        const val ROW_COUNT = 9
+        const val ROW_COUNT = 10
     }
 
     private fun rows(): List<Row> {
@@ -443,7 +448,8 @@ class BlackActivity : ComponentActivity() {
                 ReceiverPrefs.SHOW_INFO_CHOICES.indexOf(secs).coerceAtLeast(0)),
             Row("New song", listOf("Stay dark", "Show info"), if (ReceiverPrefs.showOnNewSong(this)) 1 else 0),
             Row("Visualizer", listOf("Off", "Wave", "Spectrum"), ReceiverPrefs.visualizer(this)),
-            Row("Colours", listOf("Rainbow", "Album art"), if (ReceiverPrefs.albumColors(this)) 1 else 0),
+            Row("Colours", listOf("Rainbow", "Album art", "Accent"), ReceiverPrefs.visualizerColors(this)),
+            Row("Brightness", listOf("Normal", "Dim"), if (ReceiverPrefs.dimColors(this)) 1 else 0),
             Row("Keep screen on", listOf("On", "Off"), if (ReceiverPrefs.keepScreenOn(this)) 0 else 1),
             Row("Start with TV", listOf("On", "Off"), if (ReceiverPrefs.startOnBoot(this)) 0 else 1),
             Row("Latency buffer", listOf(buffer), 0),
@@ -475,8 +481,8 @@ class BlackActivity : ComponentActivity() {
     // OK runs the action rows and steps through the choices, wrapping around at the end.
     private fun pressOk() {
         when (focusedRow) {
-            6 -> Unit // the buffer has too many steps to cycle; use left/right
-            7, 8 -> changeValue(+1)
+            7 -> Unit // the buffer has too many steps to cycle; use left/right
+            8, 9 -> changeValue(+1)
             else -> {
                 val row = rows()[focusedRow]
                 changeValue(if (row.selected >= row.options.size - 1) -(row.options.size - 1) else +1)
@@ -506,16 +512,20 @@ class BlackActivity : ComponentActivity() {
                 setOverlayVisible(true)
             }
             3 -> {
-                ReceiverPrefs.setAlbumColors(this, delta > 0)
-                applyVisualizerColors()
+                ReceiverPrefs.setVisualizerColors(this, (ReceiverPrefs.visualizerColors(this) + delta).coerceIn(0, 2))
+                refreshColors()
             }
             4 -> {
+                ReceiverPrefs.setDimColors(this, delta > 0)
+                refreshColors()
+            }
+            5 -> {
                 ReceiverPrefs.setKeepScreenOn(this, delta < 0)
                 applyKeepScreenOn()
             }
-            5 -> ReceiverPrefs.setStartOnBoot(this, delta < 0)
-            6 -> changeBuffer(delta)
-            7 -> if (delta > 0) {
+            6 -> ReceiverPrefs.setStartOnBoot(this, delta < 0)
+            7 -> changeBuffer(delta)
+            8 -> if (delta > 0) {
                 if (forgetArmed) {
                     ReceiverPrefs.forgetPairedPhones(this)
                     forgetArmed = false
@@ -523,7 +533,7 @@ class BlackActivity : ComponentActivity() {
                     forgetArmed = true
                 }
             }
-            8 -> if (delta > 0) lifecycleScope.launch {
+            9 -> if (delta > 0) lifecycleScope.launch {
                 when (Updater.state.value) {
                     is Updater.State.Available -> Updater.downloadAndInstall(this@BlackActivity)
                     is Updater.State.Downloading, Updater.State.Installing, Updater.State.Checking -> Unit
@@ -557,9 +567,9 @@ class BlackActivity : ComponentActivity() {
                     setPadding((10 * d).toInt(), (5 * d).toInt(), (10 * d).toInt(), (5 * d).toInt())
                     setBackgroundResource(R.drawable.bg_pill)
                     backgroundTintList = ColorStateList.valueOf(
-                        getColor(if (on) R.color.accent else R.color.tv_chip)
+                        if (on) pillColor else getColor(R.color.tv_chip)
                     )
-                    setTextColor(getColor(if (on) R.color.on_accent else R.color.tv_chip_text))
+                    setTextColor(if (on) Accent.on(pillColor) else getColor(R.color.tv_chip_text))
                 }, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { marginStart = (6 * d).toInt() })
@@ -635,11 +645,30 @@ class BlackActivity : ComponentActivity() {
                 ArtColors.accent(art) to ArtColors.gradient(art)
             }
             if (artFor !== art) return@launch
-            accent = acc ?: getColor(R.color.accent)
+            artAccent = acc
             artGradient = grad
-            applyVisualizerColors()
-            render(ReceiverState.status.value)
+            refreshColors()
         }
+    }
+
+    private var artAccent: Int? = null
+    private var styleVersion = -1
+
+    private fun dimmed(c: Int) = if (ReceiverPrefs.dimColors(this)) Accent.dim(c, 0.4f) else c
+
+    /** The phone's accent, or the album's colour when the visualizer follows the album art. */
+    private fun baseAccent(): Int {
+        val art = artAccent.takeIf { ReceiverPrefs.visualizerColors(this) == 1 }
+        return dimmed(art ?: ReceiverPrefs.accent(this))
+    }
+
+    private val pillColor get() = dimmed(ReceiverPrefs.accent(this))
+
+    private fun refreshColors() {
+        accent = baseAccent()
+        levelLine.litColor = accent
+        applyVisualizerColors()
+        render(ReceiverState.status.value)
     }
 
     private fun setVisualizerMode(mode: Int) {
@@ -648,7 +677,12 @@ class BlackActivity : ComponentActivity() {
     }
 
     private fun applyVisualizerColors() {
-        visualizer.colors = if (ReceiverPrefs.albumColors(this)) artGradient else null
+        val colors = when (ReceiverPrefs.visualizerColors(this)) {
+            1 -> artGradient ?: VisualizerView.RAINBOW
+            2 -> Accent.shades(ReceiverPrefs.accent(this))
+            else -> VisualizerView.RAINBOW
+        }
+        visualizer.colors = colors.map { dimmed(it) }.toIntArray()
     }
 
     private fun formatTime(ms: Long): String {
