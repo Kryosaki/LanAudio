@@ -48,7 +48,7 @@
         <item name="strokeWidth">1dp</item>
     </style>
 
-    <!-- TV: pure black from the very first frame -->
+    <!-- TV -->
     <style name="Theme.LanAudio.Black" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:colorBackground">@android:color/black</item>

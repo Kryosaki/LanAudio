@@ -6,15 +6,10 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media.VolumeProviderCompat
 
 /**
- * Makes the phone's volume buttons adjust the TV while streaming.
+ * Remote-playback media session so the volume keys control the TV (same trick Cast uses).
  *
- * A media session with *remote* playback gets the volume keys (and the system volume slider)
- * when it is the most recently started "playing" session — the same mechanism Cast uses.
- * Limusic re-takes that spot whenever its own playback state changes (play, pause, skip), so
- * [bringToFront] is called again after each of those. Transport buttons that land here
- * (headset, lock screen) are forwarded to Limusic.
- *
- * If a phone build routes the keys elsewhere anyway, the TV volume slider in the app still works.
+ * The keys go to the most recently "started" playing session, and the music app takes that
+ * back whenever its state changes, so the service calls [bringToFront] after each change.
  */
 class TvVolumeSession(
     context: Context,
@@ -45,13 +40,12 @@ class TvVolumeSession(
         bringToFront()
     }
 
-    /** Called when the TV volume is changed elsewhere (the app's slider). */
     fun setPercent(percent: Int) {
         level = (percent * STEPS + 50) / 100
         provider.currentVolume = level
     }
 
-    /** A paused→playing transition moves this session to the top of the volume-key priority list. */
+    // paused -> playing moves us to the top of the list
     fun bringToFront() {
         session.setPlaybackState(state(PlaybackStateCompat.STATE_PAUSED))
         session.setPlaybackState(state(PlaybackStateCompat.STATE_PLAYING))

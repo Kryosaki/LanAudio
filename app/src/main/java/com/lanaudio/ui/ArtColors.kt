@@ -5,10 +5,10 @@ import android.graphics.Color
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 
-/** Colours picked from album art, adjusted so they read well on pure black without glaring. */
+/** Picks colours from album art and tones them down for a black background. */
 object ArtColors {
 
-    /** One accent colour, or null when the art has nothing usable. Call off the main thread. */
+    /** Call off the main thread. */
     fun accent(art: Bitmap): Int? {
         val p = Palette.from(art).maximumColorCount(16).generate()
         val sw = p.vibrantSwatch ?: p.lightVibrantSwatch ?: p.mutedSwatch ?: p.lightMutedSwatch
@@ -16,7 +16,7 @@ object ArtColors {
         return tame(sw.rgb, lightness = 0.62f)
     }
 
-    /** 3–5 colours for the TV wave gradient (first colour repeated at the end for a seamless loop). */
+    // first colour repeated at the end so the scrolling gradient loops cleanly
     fun gradient(art: Bitmap): IntArray? {
         val p = Palette.from(art).maximumColorCount(24).generate()
         val picks = listOfNotNull(

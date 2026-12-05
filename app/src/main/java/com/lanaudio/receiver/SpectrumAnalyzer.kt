@@ -11,23 +11,21 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Turns the PCM the TV is about to play into [BANDS] log-spaced frequency bands (0..1) for the
- * visualizer. Fed from the playback thread right before audio goes to the AudioTrack, so the
- * picture lines up with what you hear. Runs only while [enabled] (visualizer on screen).
+ * Log-spaced frequency bands for the visualizer. Fed from the playback thread just before
+ * the audio is written, so it lines up with what you hear. Does nothing unless [enabled].
  */
 object SpectrumAnalyzer {
 
     const val BANDS = 32
-    private const val N = 1024                      // FFT size (~21 ms at 48 kHz)
-    private const val HOP = 1600                    // analyse ~30 times per second
+    private const val N = 1024
+    private const val HOP = 1600 // ~30 updates/s at 48 kHz
 
     @Volatile var enabled = false
 
-    /** Latest band magnitudes, 0..1. A new array per update; never mutated after publishing. */
+    /** 0..1 per band. Replaced, never modified in place. */
     @Volatile var bands: FloatArray = FloatArray(BANDS)
         private set
 
-    /** Overall loudness, 0..1. */
     @Volatile var energy = 0f
         private set
 
@@ -52,7 +50,7 @@ object SpectrumAnalyzer {
         }
     }
 
-    /** PCM16 LE interleaved → mono into the ring buffer; analyse every [HOP] samples. */
+
     fun feed(pcm: ByteArray, channels: Int, rate: Int) {
         if (!enabled) return
         sampleRate = rate
@@ -100,7 +98,7 @@ object SpectrumAnalyzer {
                 val m = sqrt(re[k] * re[k] + im[k] * im[k])
                 if (m > peak) peak = m
             }
-            // Magnitude → dB → 0..1 over a 60 dB window, with a gentle tilt so highs aren't flat.
+            // 60 dB range, slight tilt so the highs aren't always flat
             val db = 20f * log10(peak / (N / 4f) + 1e-9f) + b * 0.35f
             out[b] = ((db + 60f) / 60f).coerceIn(0f, 1f)
         }
@@ -109,7 +107,7 @@ object SpectrumAnalyzer {
         updatedAt = SystemClock.uptimeMillis()
     }
 
-    /** In-place iterative radix-2 FFT on [re]/[im] (input already in bit-reversed order). */
+    /** Radix-2 FFT, input already bit-reversed. */
     private fun fft() {
         var size = 2
         while (size <= N) {

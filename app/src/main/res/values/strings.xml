@@ -4,7 +4,7 @@
     <!-- Phone -->
     <string name="brand">LAN AUDIO</string>
     <string name="nothing_playing">Nothing playing</string>
-    <string name="nothing_playing_sub">Play something in Limusic</string>
+    <string name="nothing_playing_sub">Play something in your music app</string>
     <string name="song_info_off">Song info hidden</string>
     <string name="allow_song_info">Show song info</string>
     <string name="allow_song_info_hint">Allow notification access so LAN Audio can show what’s playing (title, artist, artwork) here and on your TV. It doesn’t read your notifications.</string>
@@ -14,6 +14,7 @@
     <string name="stop">Stop streaming</string>
     <string name="status_ready">Ready</string>
     <string name="status_live">Live</string>
+    <string name="status_pairing">Pairing</string>
     <string name="status_connecting">Connecting</string>
     <string name="status_error">Stopped</string>
     <string name="cd_prev">Previous track</string>
@@ -23,6 +24,8 @@
     <string name="cd_stream_toggle">Start or stop streaming</string>
     <string name="widget_description">Now playing, playback controls and Start/Stop for LAN Audio</string>
     <string name="section_streaming">Streaming</string>
+    <string name="section_app">App</string>
+    <string name="updates_title">Updates</string>
     <string name="mac_hint">TV MAC address (optional)</string>
     <string name="mac_summary">Experimental: wakes the TV from standby when you press Start. Find it on the TV under Settings → Network &amp; Internet.</string>
     <string name="wake_tv">Wake TV</string>

@@ -3,6 +3,7 @@ package com.lanaudio.sender
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -15,23 +16,15 @@ import android.view.KeyEvent
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import android.media.AudioManager
 
-/**
- * Exists only so the user can grant this app Notification access, which Android requires before
- * an app may see other apps' media sessions. It does not read or touch any notification.
- */
+/** Only here so we can be granted notification access, which getActiveSessions() requires. */
 class NowPlayingListener : NotificationListenerService() {
     override fun onListenerConnected() {
         Handler(Looper.getMainLooper()).post { NowPlayingTracker.refresh(this) }
     }
 }
 
-/**
- * Follows the phone's active media session (e.g. Limusic) and exposes what's playing.
- * Reference-counted: the screen and the streaming service each acquire() while they need it.
- * All calls on the main thread.
- */
+/** Tracks the active media session. Ref-counted via acquire/release; main thread only. */
 object NowPlayingTracker {
 
     data class Track(
@@ -41,7 +34,6 @@ object NowPlayingTracker {
         val art: Bitmap? = null,
         val playing: Boolean = false,
         val packageName: String? = null,
-        /** Track length and playback position (ms); position was measured at [positionAt]. */
         val durationMs: Long = 0L,
         val positionMs: Long = 0L,
         val positionAt: Long = 0L,
@@ -49,7 +41,6 @@ object NowPlayingTracker {
     ) {
         val hasInfo get() = !title.isNullOrBlank()
 
-        /** Current position, extrapolated from the last report while playing. */
         fun positionNow(): Long {
             val p = if (playing) positionMs + ((SystemClock.elapsedRealtime() - positionAt) * speed).toLong()
             else positionMs
@@ -60,7 +51,6 @@ object NowPlayingTracker {
     private val _track = MutableStateFlow(Track())
     val track: StateFlow<Track> = _track
 
-    /** False until the user grants Notification access to this app. */
     private val _accessGranted = MutableStateFlow(false)
     val accessGranted: StateFlow<Boolean> = _accessGranted
 
@@ -70,7 +60,7 @@ object NowPlayingTracker {
     private var attached = false
     private var controller: MediaController? = null
 
-    /** Lets transport controls work (via media keys) even before anything acquired the tracker. */
+    /** So the media-key fallback works before anything has acquired us. */
     fun bind(context: Context) {
         if (app == null) app = context.applicationContext
     }
@@ -89,14 +79,11 @@ object NowPlayingTracker {
         if (users == 0) detach()
     }
 
-    /** Call when access may have changed (e.g. the user returns from Settings). */
     fun refresh(context: Context) {
         app = app ?: context.applicationContext
         _accessGranted.value = hasAccess(context)
         if (users > 0 && !attached) attach()
     }
-
-    // --- transport controls (fall back to media keys when no session is visible) ----------
 
     fun pause() {
         val c = controller
@@ -126,8 +113,6 @@ object NowPlayingTracker {
         am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
         am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
     }
-
-    // --- session tracking --------------------------------------------------------------------
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
         pick(list.orEmpty())

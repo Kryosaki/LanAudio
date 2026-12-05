@@ -6,11 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.util.Log
 
-/**
- * Starts the TV receiver when the TV boots, so the phone can connect without anyone opening the
- * app on the TV. Does nothing on phones, or when "Start with TV" is off in the TV settings card.
- * (Android only delivers this after the app has been opened once since installation.)
- */
+/** Starts the receiver on boot (TV only, if enabled). Needs the app to have been opened once. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return

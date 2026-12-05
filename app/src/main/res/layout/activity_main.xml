@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Phone: pure black, mirrors the TV overlay (concept K4: K1 layout, K2 sizes) -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root"
@@ -20,7 +19,6 @@
         android:paddingEnd="24dp"
         android:paddingBottom="20dp">
 
-        <!-- Top: status · settings -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="48dp"
@@ -67,7 +65,6 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
-        <!-- Album art -->
         <com.lanaudio.ui.SquareFrameLayout
             android:id="@+id/artFrame"
             android:layout_width="match_parent"
@@ -131,7 +128,7 @@
             android:textColor="@color/text_dim"
             android:textSize="16sp" />
 
-        <!-- Progress line; the 32dp box around it is the touch target for seeking -->
+        <!-- Taller box around the progress line so it is easy to drag -->
         <FrameLayout
             android:id="@+id/seekArea"
             android:layout_width="match_parent"
@@ -171,7 +168,6 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Transport: controls Limusic -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -217,7 +213,6 @@
             android:layout_weight="1"
             android:minHeight="28dp" />
 
-        <!-- TV line: tap to choose a TV / options -->
         <LinearLayout
             android:id="@+id/tvBar"
             android:layout_width="wrap_content"

@@ -5,19 +5,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.content.Context
 import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioManager
-import com.lanaudio.protocol.PacketWriter
-import android.support.v4.media.MediaMetadataCompat
-import android.support.v4.media.session.MediaSessionCompat
-import android.support.v4.media.session.PlaybackStateCompat
-import java.io.BufferedOutputStream
-import java.util.concurrent.Executors
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -27,29 +21,34 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.lanaudio.protocol.LanAudioProtocol
 import com.lanaudio.R
+import com.lanaudio.protocol.LanAudioProtocol
 import com.lanaudio.protocol.PacketReader
-import org.json.JSONObject
+import com.lanaudio.protocol.PacketWriter
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONObject
 
 /**
- * Foreground service (type = mediaPlayback) that:
- *  - listens on TCP [LanAudioProtocol.DEFAULT_PORT],
- *  - advertises itself via mDNS so the phone finds it automatically,
- *  - feeds received PCM into [JitterBufferPlayer].
- * A new sender connection replaces the current one (last connection wins).
+ * TV side: listens for a phone on [LanAudioProtocol.DEFAULT_PORT], advertises itself over mDNS
+ * and plays whatever it receives. A new connection replaces the old one.
  */
 class ReceiverService : Service() {
 
@@ -68,13 +67,12 @@ class ReceiverService : Service() {
         fun stop(context: Context) =
             context.stopService(Intent(context, ReceiverService::class.java))
 
-        /** Lets the activity change the jitter-buffer target while running. */
         @Volatile var activePlayer: JitterBufferPlayer? = null
             private set
 
         @Volatile private var instance: ReceiverService? = null
 
-        /** TV remote play/pause/next/previous → the phone (which passes it on to Limusic). */
+        /** Forwards a transport command (play/pause, next, previous) to the phone. */
         fun sendCommand(cmd: Int) {
             instance?.sendToPhone(LanAudioProtocol.CODEC_COMMAND, byteArrayOf(cmd.toByte()))
         }
@@ -92,9 +90,8 @@ class ReceiverService : Service() {
 
     private var registration: NsdManager.RegistrationListener? = null
 
-    // --- TV volume: phone buttons drive the TV's real (system) volume, and the TV reports back --
     private lateinit var audioManager: AudioManager
-    /** Only this thread writes to the phone, so packets never interleave. */
+    // Single thread for everything we send back, so packets never interleave.
     private val reportExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var replyWriter: PacketWriter? = null
     @Volatile private var lastReported = -1
@@ -129,12 +126,9 @@ class ReceiverService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        // Foreground is entered in onStartCommand, which runs right after this and knows
-        // whether this is a boot start.
 
         nsd = getSystemService(NsdManager::class.java)
         player = JitterBufferPlayer(ReceiverPrefs.targetMs(this), ReceiverPrefs.autoBuffer(this))
-        // Remember what auto mode learns, so the next session starts with a buffer that fits.
         player.onTargetLearned = { v -> ReceiverPrefs.setTargetMs(applicationContext, v) }
         activePlayer = player
         acquireLocks()
@@ -176,8 +170,6 @@ class ReceiverService : Service() {
         super.onDestroy()
     }
 
-    // ------------------------------------------------------------------ networking
-
     private fun acceptLoop() {
         val ss = try {
             ServerSocket().apply {
@@ -202,9 +194,7 @@ class ReceiverService : Service() {
                 Log.w(TAG, "accept failed", e)
                 continue
             }
-            // Last connection wins: drop the previous sender.
-            clientSocket?.let { runCatching { it.close() } }
-            clientSocket = s
+            // The current phone keeps the TV until the new one has proved it's paired.
             Thread({ handleClient(s) }, "lanaudio-client").start()
         }
     }
@@ -212,31 +202,81 @@ class ReceiverService : Service() {
     private fun handleClient(s: Socket) {
         val peer = s.inetAddress?.hostAddress ?: "?"
         Log.i(TAG, "Sender connected: $peer")
-        ReceiverState.update { it.copy(client = peer) }
+        var authorized = false
+        var phoneId = ""
+        var code: String? = null
+        var wrongCodes = 0
         try {
             s.tcpNoDelay = true
             s.receiveBufferSize = 64 * 1024
-            s.soTimeout = 10_000 // the phone sends continuously (zeros when idle); 10 s of nothing = dead link
+            s.soTimeout = 10_000 // the phone sends silence when idle, so 10 s of nothing = dead
             val reader = PacketReader(DataInputStream(BufferedInputStream(s.getInputStream(), 16 * 1024)))
-            replyWriter = PacketWriter(BufferedOutputStream(s.getOutputStream(), 1024))
-            lastReported = -1
-            sendToPhone(LanAudioProtocol.CODEC_HELLO, helloJson())
-            reportVolume() // tell the phone where the TV's volume is, so its buttons start from there
-            main.post { createMediaSession() }
+            val writer = PacketWriter(BufferedOutputStream(s.getOutputStream(), 1024))
+            fun reply(codec: Int, json: JSONObject) {
+                val bytes = json.toString().toByteArray(Charsets.UTF_8)
+                runCatching { reportExecutor.execute { runCatching { writer.writeControl(codec, bytes) } } }
+            }
+            fun takeOver() {
+                authorized = true
+                clientSocket?.let { runCatching { it.close() } }
+                clientSocket = s
+                replyWriter = writer
+                lastReported = -1
+                if (pairingSocket === s) clearPairing()
+                ReceiverState.update { it.copy(client = peer) }
+                reportVolume()
+                main.post { createMediaSession() }
+            }
+            fun newCode(name: String) {
+                code = String.format(Locale.US, "%04d", random.nextInt(10_000))
+                pairingSocket = s
+                ReceiverState.update { it.copy(pairingCode = code, pairingPhone = name) }
+            }
+
             var lastFormat = 0L
             var meterPeak = 0
             var meterPackets = 0
-            while (!closed && clientSocket === s) {
+            while (!closed && (!authorized || clientSocket === s)) {
                 val h = reader.readHeader()
                 val buf = ByteArray(h.payloadLength)
                 reader.readPayload(buf, h.payloadLength)
+
+                if (!authorized) {
+                    // Until the phone is paired, ignore everything except hello and the code.
+                    val json = runCatching { JSONObject(String(buf, Charsets.UTF_8)) }.getOrNull()
+                    when (h.codec) {
+                        LanAudioProtocol.CODEC_HELLO -> {
+                            onHello(buf)
+                            phoneId = json?.optString("id").orEmpty()
+                            val known = phoneId.isNotEmpty() && phoneId in ReceiverPrefs.pairedPhones(this)
+                            reply(LanAudioProtocol.CODEC_HELLO, helloJson().put("paired", known))
+                            if (known) takeOver() else newCode(json?.optString("name").orEmpty())
+                        }
+                        LanAudioProtocol.CODEC_PAIR -> {
+                            val ok = code != null && phoneId.isNotEmpty() && json?.optString("code") == code
+                            reply(LanAudioProtocol.CODEC_PAIR, JSONObject().put("ok", ok))
+                            if (ok) {
+                                ReceiverPrefs.addPairedPhone(this, phoneId)
+                                takeOver()
+                            } else {
+                                Thread.sleep(1000) // slow down guessing
+                                if (++wrongCodes >= 3) {
+                                    wrongCodes = 0
+                                    newCode(ReceiverState.status.value.pairingPhone.orEmpty())
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
+
                 when (h.codec) {
                     LanAudioProtocol.CODEC_PCM16 -> Unit
                     LanAudioProtocol.CODEC_META -> { onMeta(buf); continue }
                     LanAudioProtocol.CODEC_ART -> { onArt(buf); continue }
                     LanAudioProtocol.CODEC_VOLUME -> { onVolume(buf); continue }
-                    LanAudioProtocol.CODEC_HELLO -> { onHello(buf); continue }
-                    else -> continue // unknown packet type from a newer sender: skip it
+                    LanAudioProtocol.CODEC_HELLO -> continue
+                    else -> continue // unknown type, newer sender
                 }
 
                 val format = (h.sampleRate.toLong() shl 8) or h.channels.toLong()
@@ -248,7 +288,6 @@ class ReceiverService : Service() {
                 player.enqueue(buf)
                 packets.incrementAndGet()
 
-                // Level meter for the overlay: loudest sample of the last ~100 ms.
                 val peak = peakOf(buf)
                 if (peak > meterPeak) meterPeak = peak
                 if (++meterPackets >= 10) {
@@ -262,6 +301,7 @@ class ReceiverService : Service() {
             Log.i(TAG, "Sender $peer disconnected: ${e.message}")
         } finally {
             runCatching { s.close() }
+            if (pairingSocket === s) clearPairing()
             if (clientSocket === s) {
                 clientSocket = null
                 replyWriter = null
@@ -292,11 +332,7 @@ class ReceiverService : Service() {
         main.post { updateSessionMetadata() }
     }
 
-    /**
-     * The phone asked for a volume (0..100). Normally that moves the TV's own media volume, exactly
-     * like the remote. On TVs whose volume is fixed (e.g. handled by a soundbar), fall back to our
-     * playback gain.
-     */
+    /** Sets the TV's media volume, or our own gain if the TV's volume is fixed (soundbar etc). */
     private fun onVolume(payload: ByteArray) {
         if (payload.isEmpty()) return
         val v = (payload[0].toInt() and 0xFF).coerceIn(0, 100)
@@ -320,12 +356,17 @@ class ReceiverService : Service() {
         main.post { updateSessionMetadata() }
     }
 
-    // ------------------------------------------------------------------ hello / version check
-
-    private fun helloJson(): ByteArray = JSONObject()
+    private fun helloJson(): JSONObject = JSONObject()
         .put("level", LanAudioProtocol.FEATURE_LEVEL)
         .put("version", runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull())
-        .toString().toByteArray(Charsets.UTF_8)
+
+    private val random = SecureRandom()
+    @Volatile private var pairingSocket: Socket? = null
+
+    private fun clearPairing() {
+        pairingSocket = null
+        ReceiverState.update { it.copy(pairingCode = null, pairingPhone = null) }
+    }
 
     private fun onHello(json: ByteArray) {
         val level = runCatching { JSONObject(String(json, Charsets.UTF_8)).optInt("level", 0) }.getOrDefault(0)
@@ -337,7 +378,6 @@ class ReceiverService : Service() {
         ReceiverState.update { it.copy(versionNote = note) }
     }
 
-    /** Writes a control packet to the phone from the single reply thread. */
     private fun sendToPhone(codec: Int, payload: ByteArray) {
         runCatching {
             reportExecutor.execute {
@@ -347,12 +387,7 @@ class ReceiverService : Service() {
         }
     }
 
-    // ------------------------------------------------------------------ media session (TV remote)
-
-    /**
-     * While a phone is connected, a media session makes the TV remote's play/pause/next/previous
-     * keys reach us even when this app isn't on screen; they're forwarded to the phone.
-     */
+    // Media session so remote media keys reach us even when the app isn't in front.
     private var mediaSession: MediaSessionCompat? = null
 
     private fun createMediaSession() {
@@ -396,14 +431,13 @@ class ReceiverService : Service() {
         mediaSession = null
     }
 
-    /** Current TV volume as 0..100. */
     private fun currentVolumePercent(): Int {
         if (audioManager.isVolumeFixed) return player.volumePercent
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         return (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 + max / 2) / max
     }
 
-    /** Sends the TV's volume to the phone (on connect, and whenever it changes, e.g. via the remote). */
+
     private fun reportVolume() {
         runCatching {
             reportExecutor.execute {
@@ -466,13 +500,8 @@ class ReceiverService : Service() {
             ?.hostAddress
     }.getOrNull()
 
-    // ------------------------------------------------------------------ foreground + locks
-
-    /**
-     * At boot Android 15+ forbids starting a mediaPlayback foreground service, so a boot start uses
-     * the connectedDevice type (we're waiting for a phone on the network). Any later start —
-     * opening the app — upgrades it to mediaPlayback.
-     */
+    // Android 15 doesn't allow mediaPlayback FGS from BOOT_COMPLETED, so boot starts use
+    // connectedDevice and get upgraded once the app is opened.
     private var foregroundStarted = false
 
     private fun startInForeground(fromBoot: Boolean) {
@@ -515,7 +544,7 @@ class ReceiverService : Service() {
         wifiLock = runCatching {
             wm.createWifiLock(mode, "LanAudio:receiverWifi").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
-        // Some TV Wi-Fi drivers filter multicast in power-save, which hides us from mDNS browsing.
+        // Some Wi-Fi drivers drop multicast in power save, which breaks mDNS.
         multicastLock = runCatching {
             wm.createMulticastLock("LanAudio:mdns").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()

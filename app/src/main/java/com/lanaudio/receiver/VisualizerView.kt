@@ -17,11 +17,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Music-reactive visualizer drawn with a rolling rainbow gradient.
- *  - [MODE_WAVE]: two flowing waveform lines whose height follows the spectrum and whose speed
- *    follows the loudness (concept V2).
- *  - [MODE_SPECTRUM]: centred bars, one per frequency band.
- * Reads [SpectrumAnalyzer] every frame; eases to silence when no audio arrives.
+ * Wave or spectrum visualizer driven by [SpectrumAnalyzer], drawn with a slowly scrolling
+ * gradient (rainbow, or album colours via [colors]).
  */
 class VisualizerView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
@@ -43,7 +40,7 @@ class VisualizerView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** Gradient colours; null = the rolling rainbow. */
+    /** null = rainbow */
     var colors: IntArray? = null
         set(value) {
             field = value
@@ -73,7 +70,6 @@ class VisualizerView @JvmOverloads constructor(
 
     private fun rebuildShader() {
         if (width == 0) return
-        // One gradient spanning the width; repeating so it can scroll forever without a seam.
         shader = LinearGradient(0f, 0f, width.toFloat(), 0f, colors ?: RAINBOW, null, Shader.TileMode.REPEAT)
         line1.shader = shader
         line2.shader = shader
@@ -92,7 +88,7 @@ class VisualizerView @JvmOverloads constructor(
         val dt = ((now - lastFrame).coerceIn(0, 100)) / 1000.0
         lastFrame = now
 
-        // Ease displayed bands toward the analyser's latest (fast attack, slow decay).
+        // fast attack, slow decay
         val fresh = now - SpectrumAnalyzer.updatedAt < 250
         val target = SpectrumAnalyzer.bands
         for (i in shown.indices) {
@@ -103,7 +99,7 @@ class VisualizerView @JvmOverloads constructor(
         val e = if (fresh) SpectrumAnalyzer.energy else 0f
         energy += (e - energy) * 0.1f
 
-        // Rolling rainbow: the gradient slides sideways one full width every ~20 s.
+        // scroll the gradient one width every 20 s
         val offset = ((now % 20_000L) / 20_000f) * width
         shaderMatrix.setTranslate(offset, 0f)
         shader?.setLocalMatrix(shaderMatrix)
@@ -116,7 +112,7 @@ class VisualizerView @JvmOverloads constructor(
     }
 
     private fun bandAt(x: Float): Float {
-        // Spread the spectrum across the width: lows on the left, highs on the right.
+        // lows on the left, highs on the right
         val pos = (x / width) * (shown.size - 1)
         val i = pos.toInt().coerceIn(0, shown.size - 2)
         val f = pos - i
@@ -140,8 +136,8 @@ class VisualizerView @JvmOverloads constructor(
         val steps = 120
         for (s in 0..steps) {
             val x = width * s / steps.toFloat()
-            val edge = sin(PI * s / steps).toFloat()                // taper to zero at the edges
-            val amp = maxAmp * edge * (0.08f + gain * bandAt(x))   // a quiet ripple even at rest
+            val edge = sin(PI * s / steps).toFloat() // taper at the ends
+            val amp = maxAmp * edge * (0.08f + gain * bandAt(x))
             val y = mid + amp * sin(phase + freq * 2 * PI * s / steps * 3).toFloat() *
                 sin(phase * 0.37 + freq * PI * s / steps).toFloat()
             if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)

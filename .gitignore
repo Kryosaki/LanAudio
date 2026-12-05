@@ -7,4 +7,6 @@ local.properties
 captures/
 *.apk
 *.wav
+*.keystore
+*.jks
 .kotlin/

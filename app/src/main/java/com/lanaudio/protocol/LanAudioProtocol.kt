@@ -7,11 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Wire protocol shared by the sender (:mobile) and receiver (:tv).
- * This file is intentionally identical in both modules — keep them in sync.
- *
- * Every packet on the TCP stream = 28-byte header + payload. The codec byte says what the
- * payload is: PCM audio, now-playing info (UTF-8 JSON) or album art (JPEG).
+ * Wire format. Every packet is a 28-byte header followed by the payload.
  *
  *  offset size  field
  *  0      4     magic "LAUD" (0x4C415544)
@@ -24,36 +20,34 @@ import java.nio.ByteOrder
  *  16     8     capture timestamp, sender's elapsedRealtimeNanos()
  *  24     4     payload length in bytes
  *
- * Header fields are big-endian (network order); the PCM payload is little-endian,
- * exactly as AudioRecord produces it and AudioTrack consumes it.
+ * Header is big-endian. PCM payload is little-endian (as AudioRecord/AudioTrack use it).
  */
 object LanAudioProtocol {
-    /** NSD/mDNS service type the TV advertises and the phone browses for. */
     const val SERVICE_TYPE = "_lanaudio._tcp"
     const val DEFAULT_PORT = 50505
 
     const val MAGIC = 0x4C415544
     const val VERSION = 1
     const val CODEC_PCM16 = 1
-    /** {"title","artist","album","playing","source","duration","position","speed"} as UTF-8 JSON (ms). */
+    /** Now playing: title, artist, album, playing, source, duration, position, speed (JSON). */
     const val CODEC_META = 0x10
-    /** Album art as JPEG; an empty payload means "no artwork". */
+    /** JPEG; empty = no artwork. */
     const val CODEC_ART = 0x11
-    /** TV volume, one byte 0..100. Phone → TV sets it; TV → phone reports the TV's current volume. */
+    /** One byte, 0..100. Phone sets it; TV reports changes back. */
     const val CODEC_VOLUME = 0x12
-    /** First packet each way after connecting: {"level": FEATURE_LEVEL, "version": "x.y"} JSON. */
+    /** Sent both ways on connect: {"level", "version"}, plus {"id", "name"} from the phone
+     *  and {"paired"} from the TV. */
     const val CODEC_HELLO = 0x13
-    /** TV → phone transport command, one byte: [CMD_PLAY_PAUSE], [CMD_NEXT] or [CMD_PREVIOUS]. */
+    /** Pairing. Phone sends {"code"}, TV answers {"ok"}. */
+    const val CODEC_PAIR = 0x15
+    /** TV -> phone, one byte (CMD_*). */
     const val CODEC_COMMAND = 0x14
     const val CMD_PLAY_PAUSE = 1
     const val CMD_NEXT = 2
     const val CMD_PREVIOUS = 3
 
-    /**
-     * Bump whenever phone and TV must be updated together. Both sides compare it in the hello
-     * exchange and show "update the other device" instead of failing silently.
-     */
-    const val FEATURE_LEVEL = 3
+    /** Bump when phone and TV need to be updated together. */
+    const val FEATURE_LEVEL = 4
     const val HEADER_SIZE = 28
     const val MAX_PAYLOAD = 512 * 1024
 
@@ -61,7 +55,7 @@ object LanAudioProtocol {
     const val CHANNELS = 2
     const val BYTES_PER_FRAME = CHANNELS * 2
 
-    /** 10 ms of 48 kHz stereo 16-bit audio = 480 frames = 1920 bytes. */
+    // 10 ms chunks
     const val CHUNK_FRAMES = SAMPLE_RATE / 100
     const val CHUNK_BYTES = CHUNK_FRAMES * BYTES_PER_FRAME
 }
@@ -102,7 +96,6 @@ class PacketWriter(private val out: OutputStream) {
         out.flush()
     }
 
-    /** Writes a non-audio packet (now-playing JSON or artwork). */
     @Throws(IOException::class)
     fun writeControl(codec: Int, payload: ByteArray) {
         header.clear()
@@ -125,7 +118,6 @@ class PacketReader(private val input: DataInputStream) {
     private val headerBytes = ByteArray(LanAudioProtocol.HEADER_SIZE)
     private val header = ByteBuffer.wrap(headerBytes).order(ByteOrder.BIG_ENDIAN)
 
-    /** Blocks until a full header is read. Throws on EOF or a corrupt stream. */
     @Throws(IOException::class)
     fun readHeader(): PacketHeader {
         input.readFully(headerBytes)

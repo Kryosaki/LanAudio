@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.widget.FrameLayout
 
-/** A FrameLayout whose height always equals its width (album-art box). Clips to its rounded background. */
+
 class SquareFrameLayout @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs) {

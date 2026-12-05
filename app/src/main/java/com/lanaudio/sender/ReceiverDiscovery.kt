@@ -13,9 +13,8 @@ import java.net.Inet4Address
 data class DiscoveredReceiver(val name: String, val host: String, val port: Int)
 
 /**
- * Browses the LAN for TVs advertising [LanAudioProtocol.SERVICE_TYPE] via mDNS (NsdManager).
- * NsdManager can only resolve one service at a time on older Android versions, so
- * resolves are queued and run one after another. All state is touched on the main thread.
+ * Finds receivers via NSD. Older NsdManager versions only resolve one service at a time, so
+ * resolves are queued. Main thread only.
  */
 class ReceiverDiscovery(
     context: Context,
@@ -72,7 +71,7 @@ class ReceiverDiscovery(
         publish()
     }
 
-    @Suppress("DEPRECATION") // resolveService still works on API 34+; the replacement needs extra bookkeeping
+    @Suppress("DEPRECATION") // still works, and the replacement is a lot more code
     private fun resolveNext() {
         if (resolving || listener == null) return
         val info = pending.removeFirstOrNull() ?: return

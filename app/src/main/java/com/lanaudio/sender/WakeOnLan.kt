@@ -5,18 +5,14 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 
-/**
- * Wake-on-LAN "magic packet": 6×0xFF followed by the TV's MAC address 16 times, broadcast on
- * UDP ports 9 and 7. Works only if the TV supports waking from standby over the network (on TCL
- * Google TVs: a "network standby" / "wake on LAN" setting). Experimental by nature.
- */
+/** Wake-on-LAN magic packet. Only works if the TV has network standby / WoL enabled. */
 object WakeOnLan {
 
     private val MAC = Regex("^([0-9A-Fa-f]{2})([:-]?)([0-9A-Fa-f]{2})(\\2[0-9A-Fa-f]{2}){4}$")
 
     fun isValidMac(mac: String) = MAC.matches(mac.trim())
 
-    /** Sends a few packets on a background thread. [hostHint] (the TV's last IP) adds a /24 broadcast. */
+    /** [hostHint] is the TV's last known IP, used for a subnet broadcast as well. */
     fun send(mac: String, hostHint: String?) {
         val bytes = parse(mac) ?: return
         Thread({

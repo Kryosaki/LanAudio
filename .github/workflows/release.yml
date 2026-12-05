@@ -1,0 +1,71 @@
+# Builds LAN Audio whenever you publish a GitHub Release (tag like v2.4.0)
+# and attaches the APK to that release, where the in-app updater finds it.
+#
+# One-time setup: add a repository secret named DEBUG_KEYSTORE_BASE64 containing your
+# Android Studio debug keystore (base64). Builds are then signed with the same key as the apps
+# already on your devices, so updates install over them. The key never appears in the repo.
+name: Release APK
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (e.g. 2.4.0) — for test builds without a release"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Work out the version
+        id: ver
+        run: |
+          RAW="${{ github.event.release.tag_name || github.event.inputs.version }}"
+          VERSION="${RAW#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Tag must look like v2.4.0 (got '$RAW')"; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "Missing secret DEBUG_KEYSTORE_BASE64 — see README, 'Updates from GitHub'."; exit 1
+          fi
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 --decode > ~/.android/debug.keystore
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleRelease -PappVersion=${{ steps.ver.outputs.version }}
+          cp app/build/outputs/apk/release/app-release.apk "LanAudio-v${{ steps.ver.outputs.version }}.apk"
+
+      - name: Attach APK to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: LanAudio-v${{ steps.ver.outputs.version }}.apk
+
+      - name: Keep test build as a workflow artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LanAudio-v${{ steps.ver.outputs.version }}
+          path: LanAudio-v${{ steps.ver.outputs.version }}.apk

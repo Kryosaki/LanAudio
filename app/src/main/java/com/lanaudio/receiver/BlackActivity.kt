@@ -1,9 +1,11 @@
 package com.lanaudio.receiver
 
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -20,23 +22,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.lanaudio.R
-import com.lanaudio.ui.LevelMeterView
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import android.graphics.Bitmap
-import android.os.SystemClock
-import com.lanaudio.ui.ArtColors
 import com.lanaudio.protocol.LanAudioProtocol
+import com.lanaudio.ui.ArtColors
+import com.lanaudio.ui.LevelMeterView
+import com.lanaudio.update.Updater
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * TV screen. Pure #000000 except for:
- *  - the info overlay (art, title, artist, level line), shown for the chosen time or always;
- *  - the music-reactive rainbow visualizer, which shows and fades together with the overlay;
- *  - the settings card, opened with OK.
- * Volume, mute, power and settings keys pass straight through to the TV.
+ * TV screen. Black, with a now-playing overlay and visualizer that fade out after a while,
+ * and a settings card. Volume/power keys are left to the system.
  */
 class BlackActivity : ComponentActivity() {
 
@@ -51,12 +49,12 @@ class BlackActivity : ComponentActivity() {
     private lateinit var footerText: TextView
     private lateinit var controls: List<ImageView>
     private lateinit var controlsRow: View
-    /** 0 = screen off, 1 = previous, 2 = play/pause, 3 = next, 4 = settings. */
+    // 0 screen off, 1 prev, 2 play/pause, 3 next, 4 settings
     private var focusedControl = 2
     private lateinit var timeRow: View
     private lateinit var elapsedText: TextView
     private lateinit var durationText: TextView
-    private lateinit var hintText: View
+    private lateinit var hintText: TextView
     private lateinit var settingsCard: View
     private lateinit var settingsRows: LinearLayout
     private lateinit var settingsStats: TextView
@@ -65,7 +63,7 @@ class BlackActivity : ComponentActivity() {
     private val fadeOut = Runnable { setOverlayVisible(false) }
     private val drift = object : Runnable {
         override fun run() {
-            // Burn-in care for always-on: nudge the info block a few pixels every 2 minutes.
+            // Shift things a little now and then in always-on mode (burn-in).
             val d = resources.displayMetrics.density
             overlay.animate()
                 .translationX(Random.nextInt(-14, 15) * d)
@@ -83,8 +81,9 @@ class BlackActivity : ComponentActivity() {
     private var artGradient: IntArray? = null
     private var lastTrackKey = ""
     private var settingsOpen = false
-    /** Set by 🌙: stay black (new songs, volume changes) until a remote key is pressed. */
+    /** User turned the screen off; stay dark until a key is pressed. */
     private var userDark = false
+    private var lastPairingCode: String? = null
     private var focusedRow = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -133,21 +132,37 @@ class BlackActivity : ComponentActivity() {
                     }
                     lastVolumeAt = s.volumeChangedAt
                     render(s)
+                    if (s.pairingCode != lastPairingCode) {
+                        lastPairingCode = s.pairingCode
+                        // A phone asking to pair always lights the screen.
+                        if (s.pairingCode != null) userDark = false
+                        if (!userDark) flash()
+                    }
                     val trackKey = "${s.title}|${s.artist}"
-                    if (s.client != lastClient) {               // connect / disconnect
+                    if (s.client != lastClient) {
                         lastClient = s.client
                         if (!userDark) flash()
                     } else if (trackKey != lastTrackKey && s.title.isNotBlank() &&
                         !userDark && ReceiverPrefs.showOnNewSong(this@BlackActivity)
                     ) {
-                        flash()                                 // new song (only if chosen in settings)
+                        flash()
                     }
                     lastTrackKey = trackKey
                     if (settingsOpen) renderSettingsStats(s)
                 }
             }
         }
-        // Progress line, elapsed time and the volume read-out: tick twice a second.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Updater.state.collect {
+                    renderHint()
+                    if (settingsOpen) renderSettings()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { Updater.check(this@BlackActivity) }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
@@ -175,12 +190,10 @@ class BlackActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        // BACK finishes the activity → stop listening. HOME/other apps just background us.
+        // Back = quit (stop listening). Home just backgrounds us.
         if (isFinishing) ReceiverService.stop(this)
         super.onDestroy()
     }
-
-    // ------------------------------------------------------------------ keys
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
@@ -192,7 +205,6 @@ class BlackActivity : ComponentActivity() {
 
         userDark = false
 
-        // Remote transport keys control the music on the phone (Limusic).
         val command = when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE ->
                 LanAudioProtocol.CMD_PLAY_PAUSE
@@ -223,7 +235,7 @@ class BlackActivity : ComponentActivity() {
             openSettings()
             return true
         }
-        // While the screen is black, the first press only wakes the overlay.
+        // First press only wakes the screen.
         if (overlay.alpha < 0.5f) {
             flash()
             return true
@@ -234,20 +246,16 @@ class BlackActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                 val wasScreenOff = focusedControl == 0
                 activateControl()
-                if (wasScreenOff) return true // screen off: don't re-show the overlay
+                if (wasScreenOff) return true
             }
         }
         flash()
         return true
     }
 
-    // ------------------------------------------------------------------ on-screen controls
-
-    /** Controls that make sense right now: transport only while a phone is connected. */
     private fun availableControls(): List<Int> =
         if (ReceiverState.status.value.client != null) listOf(0, 1, 2, 3, 4) else listOf(0, 4)
 
-    /** 🌙: fade to black now (also in Always mode). Any key or the next song brings it back. */
     private fun screenOff() {
         userDark = true
         handler.removeCallbacks(fadeOut)
@@ -286,13 +294,12 @@ class BlackActivity : ComponentActivity() {
         controls[2].setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
-    // ------------------------------------------------------------------ overlay
-
     private fun flash() {
         handler.removeCallbacks(fadeOut)
         setOverlayVisible(true)
         val secs = ReceiverPrefs.showInfoSec(this)
-        if (secs > 0 && !settingsOpen) handler.postDelayed(fadeOut, secs * 1000L)
+        val pairing = ReceiverState.status.value.pairingCode != null
+        if (secs > 0 && !settingsOpen && !pairing) handler.postDelayed(fadeOut, secs * 1000L)
     }
 
     private fun setOverlayVisible(visible: Boolean) {
@@ -318,6 +325,13 @@ class BlackActivity : ComponentActivity() {
         val connected = s.client != null
         val dot: Int
         when {
+            s.pairingCode != null && !connected -> {
+                dot = R.color.tv_wait
+                titleText.text = "Pairing code  ${s.pairingCode}"
+                val phone = s.pairingPhone?.takeIf { it.isNotBlank() } ?: "your phone"
+                artistText.text = "Enter this code on $phone"
+                footerText.text = "You only need to do this once per phone"
+            }
             s.error != null -> {
                 dot = R.color.tv_bad
                 titleText.text = "Something went wrong"
@@ -346,10 +360,12 @@ class BlackActivity : ComponentActivity() {
                 } else "$source  ·  $fmt"
             }
         }
-        // A version mismatch between phone and TV app takes over the status line.
         val versionNote = s.versionNote
         val dotColor = if (versionNote != null) getColor(R.color.tv_bad) else if (dot == 0) accent else getColor(dot)
         if (versionNote != null) footerText.text = versionNote
+        if (s.pairingCode != null && connected) {
+            footerText.text = "Pairing code ${s.pairingCode} for ${s.pairingPhone?.ifBlank { null } ?: "another phone"}"
+        }
         artistText.visibility = if (artistText.text.isNullOrBlank()) View.GONE else View.VISIBLE
         statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
 
@@ -394,12 +410,10 @@ class BlackActivity : ComponentActivity() {
         ) visualizer.animate().alpha(1f).setDuration(400).start()
     }
 
-    // ------------------------------------------------------------------ settings card
-
     private data class Row(val label: String, val options: List<String>, val selected: Int)
 
     private companion object {
-        const val ROW_COUNT = 7
+        const val ROW_COUNT = 9
     }
 
     private fun rows(): List<Row> {
@@ -415,6 +429,8 @@ class BlackActivity : ComponentActivity() {
             Row("Keep screen on", listOf("On", "Off"), if (ReceiverPrefs.keepScreenOn(this)) 0 else 1),
             Row("Start with TV", listOf("On", "Off"), if (ReceiverPrefs.startOnBoot(this)) 0 else 1),
             Row("Latency buffer", listOf(buffer), 0),
+            Row("Paired phones", listOf(pairedLabel()), 0),
+            Row("Updates", listOf(updateLabel()), 0),
         )
     }
 
@@ -439,6 +455,7 @@ class BlackActivity : ComponentActivity() {
     }
 
     private fun moveFocus(delta: Int) {
+        forgetArmed = false
         focusedRow = (focusedRow + delta).coerceIn(0, ROW_COUNT - 1)
         renderSettings()
     }
@@ -468,6 +485,21 @@ class BlackActivity : ComponentActivity() {
             }
             5 -> ReceiverPrefs.setStartOnBoot(this, delta < 0)
             6 -> changeBuffer(delta)
+            7 -> if (delta > 0) {
+                if (forgetArmed) {
+                    ReceiverPrefs.forgetPairedPhones(this)
+                    forgetArmed = false
+                } else if (ReceiverPrefs.pairedPhones(this).isNotEmpty()) {
+                    forgetArmed = true
+                }
+            }
+            8 -> if (delta > 0) lifecycleScope.launch {
+                when (Updater.state.value) {
+                    is Updater.State.Available -> Updater.downloadAndInstall(this@BlackActivity)
+                    is Updater.State.Downloading, Updater.State.Installing, Updater.State.Checking -> Unit
+                    else -> Updater.check(this@BlackActivity, force = true)
+                }
+            }
         }
         renderSettings()
     }
@@ -506,7 +538,7 @@ class BlackActivity : ComponentActivity() {
         }
     }
 
-    /** Buffer choices: Auto, then 40…400 ms in 20 ms steps. ◀ from 40 ms goes back to Auto. */
+    // Auto, then 40-400 ms in 20 ms steps. Left from 40 goes back to Auto.
     private fun changeBuffer(delta: Int) {
         val player = ReceiverService.activePlayer
         val auto = ReceiverPrefs.autoBuffer(this)
@@ -533,15 +565,39 @@ class BlackActivity : ComponentActivity() {
         ReceiverState.update { it.copy(targetMs = player?.targetMs ?: ReceiverPrefs.targetMs(this)) }
     }
 
+    private var forgetArmed = false
+
+    private fun pairedLabel(): String {
+        val n = ReceiverPrefs.pairedPhones(this).size
+        return when {
+            forgetArmed -> "▶ again to forget all"
+            n == 0 -> "None"
+            else -> "$n   ▶ forget"
+        }
+    }
+
+    private fun updateLabel(): String = when (val u = Updater.state.value) {
+        Updater.State.Idle, Updater.State.UpToDate -> "${Updater.currentVersion}   ▶ check"
+        Updater.State.Checking -> "Checking…"
+        is Updater.State.Available -> "▶ install ${u.version}"
+        is Updater.State.Downloading -> "Downloading ${u.percent}%"
+        Updater.State.Installing -> "Installing…"
+        is Updater.State.Failed -> "Failed   ▶ retry"
+    }
+
+    private fun renderHint() {
+        val u = Updater.state.value
+        hintText.text = if (u is Updater.State.Available) {
+            "Update ${u.version} available · open ⚙"
+        } else "◀ ▶ choose   ·   OK select"
+    }
+
     private fun renderSettingsStats(s: ReceiverState.Status) {
         val drift = if (s.driftPpm >= 0) "+${s.driftPpm}" else "${s.driftPpm}"
         settingsStats.text = "TV ${s.localIp ?: "?"}  ·  buffer ${s.bufferedMs} ms  ·  " +
             "drift $drift ppm  ·  ${s.underruns} dropouts"
     }
 
-    // ------------------------------------------------------------------ colours + time
-
-    /** Album-art accent for the line and dot, plus a gradient for the visualizer (off-thread). */
     private fun updateColors(art: Bitmap?) {
         artFor = art
         lifecycleScope.launch {
@@ -556,7 +612,6 @@ class BlackActivity : ComponentActivity() {
         }
     }
 
-    /** Off removes the visualizer band entirely, so the info centres on the whole screen. */
     private fun setVisualizerMode(mode: Int) {
         visualizer.mode = mode
         visualizer.visibility = if (mode == VisualizerView.MODE_OFF) View.GONE else View.VISIBLE
@@ -573,8 +628,6 @@ class BlackActivity : ComponentActivity() {
         val sec = total % 60
         return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
     }
-
-    // ------------------------------------------------------------------ window
 
     private fun applyKeepScreenOn() {
         if (ReceiverPrefs.keepScreenOn(this)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

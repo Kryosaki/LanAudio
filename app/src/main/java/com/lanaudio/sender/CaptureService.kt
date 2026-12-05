@@ -10,10 +10,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.IntentFilter
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -22,7 +23,6 @@ import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
-import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -36,21 +36,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import com.lanaudio.protocol.LanAudioProtocol
 import com.lanaudio.R
+import com.lanaudio.protocol.LanAudioProtocol
 import com.lanaudio.protocol.PacketReader
 import com.lanaudio.protocol.PacketWriter
 import java.io.BufferedInputStream
-import java.io.DataInputStream
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -61,20 +54,22 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
- * Foreground service (type = mediaProjection) that:
- *  1. turns a MediaProjection grant into an audio-only AudioPlaybackCapture AudioRecord,
- *  2. reads 10 ms PCM chunks on a high-priority thread,
- *  3. ships them to the TV over TCP on a second thread (bounded queue between the two,
- *     dropping the oldest audio if the network stalls so latency never builds up).
+ * Captures media audio (AudioPlaybackCapture) and streams it to the TV.
  *
- * Lock-screen survival:
- *  - No VirtualDisplay is ever created. Android 15 QPR1+ stops MediaProjection sessions on
- *    keyguard lock, but only sessions that own a virtual display — an audio-only session keeps
- *    running. (If your One UI build behaves differently, the onStop() callback below fires and
- *    you get a notification explaining it.)
- *  - PARTIAL_WAKE_LOCK keeps the CPU running; Wi-Fi locks keep the radio out of power-save.
+ * Capture and networking run on separate threads with a small bounded queue in between; if the
+ * network stalls, the oldest audio is dropped so latency doesn't build up.
+ *
+ * Note: we never create a VirtualDisplay. Android 15 QPR1+ stops projections on screen lock,
+ * but only ones with a virtual display, so audio-only capture keeps running while locked.
  */
 class CaptureService : Service() {
 
@@ -88,7 +83,9 @@ class CaptureService : Service() {
         const val ACTION_PREV = "com.lanaudio.sender.action.PREV"
         const val ACTION_SET_VOLUME = "com.lanaudio.sender.action.SET_VOLUME"
         const val ACTION_SLEEP = "com.lanaudio.sender.action.SLEEP"
-        /** Percent for [ACTION_SET_VOLUME]; minutes for [ACTION_SLEEP] (0 = off, −1 = end of song). */
+        const val ACTION_PAIR = "com.lanaudio.sender.action.PAIR"
+        const val EXTRA_CODE = "code"
+        /** Volume percent, or sleep minutes (0 = off, -1 = end of song). */
         const val EXTRA_VALUE = "value"
 
         private const val EXTRA_RESULT_CODE = "resultCode"
@@ -102,11 +99,11 @@ class CaptureService : Service() {
         private const val NOTIF_STREAM = 1
         private const val NOTIF_ALERT = 2
 
-        /** 50 × 10 ms = at most 0.5 s of audio held while (re)connecting. */
+        /** ~0.5 s of 10 ms chunks. */
         private const val QUEUE_CAPACITY = 50
-        /** How long "media playing but capture is all zeros" must last before we warn. */
+
         private const val SILENCE_ALERT_MS = 4_000L
-        /** Long-standing (hidden but universally sent) broadcast for stream volume changes. */
+        // Hidden API, but sent by every Android version we care about.
         private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
 
         fun startIntent(
@@ -145,24 +142,22 @@ class CaptureService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
-    /** Media volume before we silenced the phone; −1 when we haven't touched it. */
     private var savedVolume = -1
 
     @Volatile private var host = ""
 
-    // --- now playing → TV ----------------------------------------------------------------
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var trackJob: Job? = null
     private var trackerAcquired = false
     @Volatile private var metaJson: ByteArray = ByteArray(0)
     @Volatile private var artJpeg: ByteArray = ByteArray(0)
     private val metaDirty = AtomicBoolean(true)
+    @Volatile private var pendingPair: ByteArray? = null
     private val artDirty = AtomicBoolean(true)
     private var lastArt: Bitmap? = null
     private var lastTitle: String? = null
     private var lastPlaying: Boolean? = null
 
-    // --- TV volume, sleep timer, auto-stop ---------------------------------------------------
     @Volatile private var tvVolume = 100
     private val volumeDirty = AtomicBoolean(true)
     private var volumeSession: TvVolumeSession? = null
@@ -207,14 +202,15 @@ class CaptureService : Service() {
         when (intent?.action) {
             ACTION_START -> handleStart(intent)
             ACTION_STOP -> shutdown()
-            // Notification transport controls are forwarded to whichever app owns the active
-            // media session (Limusic) — they control the player, not our stream.
             ACTION_PLAY_PAUSE -> NowPlayingTracker.playPause()
             ACTION_NEXT -> NowPlayingTracker.next()
             ACTION_PREV -> NowPlayingTracker.previous()
             ACTION_SET_VOLUME -> setTvVolume(intent.getIntExtra(EXTRA_VALUE, 100), fromSlider = true)
             ACTION_SLEEP -> setSleep(intent.getIntExtra(EXTRA_VALUE, 0))
-            // Restarted by the system with no intent: a MediaProjection grant can't be restored.
+            ACTION_PAIR -> intent.getStringExtra(EXTRA_CODE)?.let { code ->
+                pendingPair = JSONObject().put("code", code).toString().toByteArray(Charsets.UTF_8)
+            }
+            // Restarted by the system: the projection token can't be restored.
             else -> if (!running.get()) shutdown()
         }
         return START_NOT_STICKY
@@ -226,16 +222,14 @@ class CaptureService : Service() {
         super.onDestroy()
     }
 
-    // ------------------------------------------------------------------ start / stop
-
     private fun handleStart(intent: Intent) {
-        if (running.get()) stopStreaming() // restarting with a fresh grant
+        if (running.get()) stopStreaming()
 
         host = intent.getStringExtra(EXTRA_HOST).orEmpty()
         port = intent.getIntExtra(EXTRA_PORT, LanAudioProtocol.DEFAULT_PORT)
         val mute = intent.getBooleanExtra(EXTRA_MUTE, false)
 
-        // Must be in the foreground (with type mediaProjection) BEFORE getMediaProjection().
+        // Must be in the foreground before calling getMediaProjection().
         try {
             ServiceCompat.startForeground(
                 this, NOTIF_STREAM, buildNotification("Connecting to $host:$port…"),
@@ -265,26 +259,25 @@ class CaptureService : Service() {
             fail("Android rejected the capture grant (grants are single-use). Tap Start again.")
             return
         }
-        // Android 14+ requires a registered callback before the projection is used.
+        // Required on Android 14+.
         mp.registerCallback(projectionCallback, mainHandler)
         projection = mp
 
         startStreaming(mp, mute)
     }
 
-    @SuppressLint("MissingPermission") // checked explicitly below
+    @SuppressLint("MissingPermission")
     private fun startStreaming(mp: MediaProjection, muteLocal: Boolean) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             fail("RECORD_AUDIO permission missing.")
             return
         }
 
-        // Audio-only capture: deliberately NO createVirtualDisplay() anywhere in this app.
         val config = AudioPlaybackCaptureConfiguration.Builder(mp)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)   // Limusic / ExoPlayer music
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN) // players that forget to set a usage
-            .excludeUid(applicationInfo.uid)                 // never capture ourselves
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN) // some players never set a usage
+            .excludeUid(applicationInfo.uid)
             .build()
 
         val format = AudioFormat.Builder()
@@ -337,7 +330,7 @@ class CaptureService : Service() {
         }
 
         tvVolume = SenderPrefs.tvVolume(this)
-        volumeDirty.set(false) // the TV reports its real volume when we connect
+        volumeDirty.set(false) // TV sends its own volume on connect
         if (SenderPrefs.volumeKeysToTv(this)) {
             volumeSession = runCatching {
                 TvVolumeSession(this, tvVolume) { v -> setTvVolume(v, fromSlider = false) }
@@ -346,18 +339,17 @@ class CaptureService : Service() {
         pausedSince = 0L
         mainHandler.post(ticker)
 
-        // Optional Wake-on-LAN, in case the TV is in standby.
         SenderPrefs.tvMac(this).takeIf { WakeOnLan.isValidMac(it) }?.let { WakeOnLan.send(it, host) }
 
         captureThread = Thread({ captureLoop(rec) }, "lanaudio-capture").apply { start() }
         senderThread = Thread({ senderLoop() }, "lanaudio-sender").apply { start() }
     }
 
-    /** Stops capture + networking and releases everything. Safe to call repeatedly. */
+    /** Safe to call more than once. */
     private fun stopStreaming() {
         val wasRunning = running.getAndSet(false)
 
-        runCatching { socket?.close() }          // unblocks a write() stuck on the network
+        runCatching { socket?.close() } // unblocks a stuck write()
         captureThread?.let { it.interrupt(); runCatching { it.join(1_000) } }
         senderThread?.let { it.interrupt(); runCatching { it.join(1_000) } }
         captureThread = null
@@ -396,6 +388,7 @@ class CaptureService : Service() {
             it.copy(
                 running = false, connected = false, captureBlocked = false, level = 0f,
                 sleepAt = 0L, sleepEndOfSong = false, versionNote = null,
+                pairingNeeded = false, pairingError = null,
                 message = if (wasRunning) "Stopped" else it.message,
             )
         }
@@ -415,8 +408,6 @@ class CaptureService : Service() {
         SenderState.update { it.copy(running = false, connected = false, message = message, error = true) }
         showAlert("LAN Audio problem", message)
     }
-
-    // ------------------------------------------------------------------ worker threads
 
     private fun captureLoop(rec: AudioRecord) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
@@ -445,12 +436,10 @@ class CaptureService : Service() {
             if (n == 0) continue
             val ts = SystemClock.elapsedRealtimeNanos()
 
-            // --- Capture-blocked detection -------------------------------------------------
-            // AudioPlaybackCapture delivers exact zeros (not just quiet audio) for apps that opt
-            // out. Exact zeros while AudioManager reports active music = blocked or muted capture.
+            // Apps that opt out of capture come through as exact zeros. If music is playing and
+            // we only get zeros for a few seconds, the app is probably blocking capture.
             val peak = peakOf(buf, n)
 
-            // --- Level meter: publish the loudest sample of the last ~100 ms ----------------
             if (peak > meterPeak) meterPeak = peak
             if (++meterChunks >= 10) {
                 val level = toMeterLevel(meterPeak)
@@ -473,7 +462,6 @@ class CaptureService : Service() {
                 }
             }
 
-            // --- Hand off to the network thread; drop the oldest chunk if the queue is full --
             val chunk = Chunk(buf, n, ts)
             if (!queue.offer(chunk)) {
                 queue.poll()
@@ -495,17 +483,17 @@ class CaptureService : Service() {
                 SenderState.update { it.copy(connected = false, message = "Connecting to $host:$port…") }
                 s.tcpNoDelay = true
                 s.sendBufferSize = 64 * 1024
-                runCatching { s.trafficClass = 0xB8 } // DSCP EF → Wi-Fi WMM voice/video queue on most routers
+                runCatching { s.trafficClass = 0xB8 } // DSCP EF, gets WMM voice priority on most routers
                 s.connect(InetSocketAddress(host, port), 3_000)
                 socket = s
                 backoffMs = 500L
                 failures = 0
-                queue.clear() // don't flush stale audio after a reconnect
+                queue.clear() // drop stale audio
                 metaDirty.set(true)
                 artDirty.set(true)
 
                 val writer = PacketWriter(BufferedOutputStream(s.getOutputStream(), 8 * 1024))
-                // Version handshake: the TV answers with its own hello. No answer = an old TV app.
+                // No hello back within a few seconds means the TV app is too old.
                 helloReceived = false
                 writer.writeControl(LanAudioProtocol.CODEC_HELLO, helloJson())
                 mainHandler.removeCallbacks(helloTimeout)
@@ -520,6 +508,10 @@ class CaptureService : Service() {
                 while (running.get()) {
                     if (metaDirty.getAndSet(false)) writer.writeControl(LanAudioProtocol.CODEC_META, metaJson)
                     if (artDirty.getAndSet(false)) writer.writeControl(LanAudioProtocol.CODEC_ART, artJpeg)
+                    pendingPair?.let {
+                        pendingPair = null
+                        writer.writeControl(LanAudioProtocol.CODEC_PAIR, it)
+                    }
                     if (volumeDirty.getAndSet(false)) {
                         writer.writeControl(LanAudioProtocol.CODEC_VOLUME, byteArrayOf(tvVolume.toByte()))
                     }
@@ -539,8 +531,7 @@ class CaptureService : Service() {
                     it.copy(connected = false, message = "TV not reachable (${e.message}) – retrying…")
                 }
                 updateNotification("Reconnecting to $host:$port…")
-                // The TV may have a new address (e.g. it moved from Wi-Fi to Ethernet): after two
-                // failed attempts, look it up again by name on the network.
+                // The TV's IP may have changed (e.g. Wi-Fi -> Ethernet). Look it up again by name.
                 if (++failures == 2) mainHandler.post { rediscoverTv() }
                 try {
                     Thread.sleep(backoffMs)
@@ -557,7 +548,7 @@ class CaptureService : Service() {
         }
     }
 
-    /** Largest absolute 16-bit sample in the buffer (0 means exact digital silence). */
+    /** Peak absolute sample; 0 means digital silence. */
     private fun peakOf(buf: ByteArray, len: Int): Int {
         var peak = 0
         var i = 0
@@ -570,7 +561,7 @@ class CaptureService : Service() {
         return peak
     }
 
-    /** Peak sample → 0..1 on a log scale with a −50 dBFS floor. */
+    /** 0..1, log scale, -50 dBFS floor. */
     private fun toMeterLevel(peak: Int): Float {
         if (peak <= 0) return 0f
         val db = 20.0 * log10(peak / 32768.0)
@@ -593,9 +584,7 @@ class CaptureService : Service() {
         notificationManager.cancel(NOTIF_ALERT)
     }
 
-    // ------------------------------------------------------------------ power / audio helpers
-
-    @SuppressLint("WakelockTimeout") // intentionally held for the whole streaming session
+    @SuppressLint("WakelockTimeout")
     private fun acquireLocks() {
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LanAudio:stream").apply {
@@ -604,8 +593,8 @@ class CaptureService : Service() {
         }
 
         val wm = applicationContext.getSystemService(WifiManager::class.java)
-        // LOW_LATENCY is honoured while the screen is on; HIGH_PERF is deprecated on API 34+
-        // but still honoured by many OEM builds while the screen is off. Holding both is harmless.
+        // LOW_LATENCY only applies with the screen on. HIGH_PERF is deprecated but some OEM
+        // builds still honour it with the screen off, so take both.
         @Suppress("DEPRECATION")
         val modes = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)
         for (mode in modes) {
@@ -627,10 +616,8 @@ class CaptureService : Service() {
     }
 
     /**
-     * Keeps the phone's media volume at 0 while streaming. Playback capture on this phone taps
-     * the mix before stream volume (verified: TV level is unchanged at phone volume 0), so the TV
-     * keeps full-level audio. If the volume keys raise it, we put it straight back to 0.
-     * The user's previous volume is restored when streaming stops.
+     * Holds media volume at 0 while streaming (capture is taken before stream volume, so the TV
+     * still gets full level). Restores the previous volume when we stop.
      */
     private fun muteLocalOutput() {
         if (savedVolume >= 0) return
@@ -656,7 +643,6 @@ class CaptureService : Service() {
         }
     }
 
-    /** Re-encodes now-playing info for the TV when the track (or its artwork) changes. */
     private fun onTrackChanged(t: NowPlayingTracker.Track) {
         val json = JSONObject()
             .put("title", t.title ?: "")
@@ -684,7 +670,7 @@ class CaptureService : Service() {
             val s = SenderState.status.value
             if (s.sleepEndOfSong && lastPlaying != null) sleepNow()
         }
-        // Limusic retakes the volume keys whenever its playback state changes; take them back.
+        // The player grabs the volume keys back whenever its state changes.
         if (titleChanged || t.playing != lastPlaying) {
             mainHandler.removeCallbacks(bringVolumeToFront)
             mainHandler.postDelayed(bringVolumeToFront, 700)
@@ -694,9 +680,7 @@ class CaptureService : Service() {
         lastPlaying = t.playing
     }
 
-    // --- TV volume ---------------------------------------------------------------------------
-
-    /** Reads what the TV sends back (its current volume) for as long as this connection lives. */
+    /** Reads messages coming back from the TV (volume, hello, remote commands). */
     private fun startReplyReader(s: Socket) {
         Thread({
             try {
@@ -711,13 +695,18 @@ class CaptureService : Service() {
                             mainHandler.post { onTvReportedVolume(v) }
                         }
                         LanAudioProtocol.CODEC_HELLO -> {
-                            val level = runCatching {
-                                JSONObject(String(buf, Charsets.UTF_8)).optInt("level", 0)
-                            }.getOrDefault(0)
-                            mainHandler.post { onTvHello(level) }
+                            val json = runCatching { JSONObject(String(buf, Charsets.UTF_8)) }.getOrNull()
+                            val level = json?.optInt("level", 0) ?: 0
+                            val paired = json?.optBoolean("paired", true) ?: true
+                            mainHandler.post { onTvHello(level, paired) }
+                        }
+                        LanAudioProtocol.CODEC_PAIR -> {
+                            val ok = runCatching {
+                                JSONObject(String(buf, Charsets.UTF_8)).optBoolean("ok")
+                            }.getOrDefault(false)
+                            mainHandler.post { onPairResult(ok) }
                         }
                         LanAudioProtocol.CODEC_COMMAND -> if (buf.isNotEmpty()) {
-                            // TV remote play/pause/next/previous → Limusic.
                             when (buf[0].toInt()) {
                                 LanAudioProtocol.CMD_PLAY_PAUSE -> mainHandler.post { NowPlayingTracker.playPause() }
                                 LanAudioProtocol.CMD_NEXT -> mainHandler.post { NowPlayingTracker.next() }
@@ -727,12 +716,10 @@ class CaptureService : Service() {
                     }
                 }
             } catch (e: IOException) {
-                // connection closed; the sender loop handles reconnecting
+                // closed; senderLoop reconnects
             }
         }, "lanaudio-reply").apply { isDaemon = true }.start()
     }
-
-    // --- version handshake ---------------------------------------------------------------------
 
     @Volatile private var helloReceived = false
 
@@ -747,12 +734,14 @@ class CaptureService : Service() {
     private fun helloJson(): ByteArray = JSONObject()
         .put("level", LanAudioProtocol.FEATURE_LEVEL)
         .put("version", appVersion())
+        .put("id", SenderPrefs.deviceId(this))
+        .put("name", deviceName())
         .toString().toByteArray(Charsets.UTF_8)
 
     private fun appVersion(): String =
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
 
-    private fun onTvHello(level: Int) {
+    private fun onTvHello(level: Int, paired: Boolean) {
         helloReceived = true
         mainHandler.removeCallbacks(helloTimeout)
         val note = when {
@@ -760,15 +749,24 @@ class CaptureService : Service() {
             level > LanAudioProtocol.FEATURE_LEVEL -> "The TV app is newer than this one. Update LAN Audio on this phone."
             else -> null
         }
-        SenderState.update { it.copy(versionNote = note) }
+        SenderState.update { it.copy(versionNote = note, pairingNeeded = !paired, pairingError = null) }
+        if (!paired) {
+            updateNotification("Enter the code shown on your TV to pair")
+        }
     }
 
-    // --- finding the TV again ------------------------------------------------------------------
+    private fun onPairResult(ok: Boolean) {
+        if (ok) {
+            SenderState.update { it.copy(pairingNeeded = false, pairingError = null) }
+            updateNotification("Streaming to $host:$port")
+        } else {
+            SenderState.update { it.copy(pairingError = "That code didn't match. Check the TV and try again.") }
+        }
+    }
 
     private var rediscovery: ReceiverDiscovery? = null
     private val stopRediscovery = Runnable { rediscovery?.stop(); rediscovery = null }
 
-    /** Looks the saved TV up by name via mDNS; if its address changed, switch to the new one. */
     private fun rediscoverTv() {
         if (!running.get() || rediscovery != null) return
         val name = SenderPrefs.tvName(this) ?: return
@@ -792,7 +790,7 @@ class CaptureService : Service() {
         }
     }
 
-    /** The TV told us its volume (on connect, or after its remote changed it). Don't echo it back. */
+    // Don't echo this back to the TV.
     private fun onTvReportedVolume(v: Int) {
         tvVolume = v
         SenderPrefs.setTvVolume(this, v)
@@ -807,8 +805,6 @@ class CaptureService : Service() {
         volumeDirty.set(true)
         if (fromSlider) volumeSession?.setPercent(tvVolume)
     }
-
-    // --- sleep timer + auto-stop -------------------------------------------------------------
 
     private fun setSleep(minutes: Int) {
         SenderState.update {
@@ -841,7 +837,7 @@ class CaptureService : Service() {
         }
     }
 
-    /** Sleep timer ran out: pause the music first so nothing plays from the phone, then stop. */
+    /** Pause first so nothing plays out of the phone once its volume is restored. */
     private fun sleepNow() {
         if (NowPlayingTracker.track.value.playing) NowPlayingTracker.pause()
         mainHandler.postDelayed({
@@ -850,7 +846,6 @@ class CaptureService : Service() {
         }, 400)
     }
 
-    /** Album art, scaled to 400 px and JPEG-compressed so it fits comfortably in one packet. */
     private fun encodeArt(src: Bitmap): ByteArray {
         val size = 400
         val scale = size.toFloat() / maxOf(src.width, src.height)
@@ -867,11 +862,8 @@ class CaptureService : Service() {
         }
     }
 
-    /** The phone's user-visible name ("Galaxy S22 Ultra"), falling back to the model. */
     private fun deviceName(): String =
         Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
-
-    // ------------------------------------------------------------------ notifications
 
     private fun createChannels() {
         notificationManager.createNotificationChannel(
@@ -907,7 +899,7 @@ class CaptureService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // controls visible on the lock screen
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(action(android.R.drawable.ic_media_previous, "Previous", ACTION_PREV, 1))
             .addAction(action(android.R.drawable.ic_media_play, "Play/Pause", ACTION_PLAY_PAUSE, 2))

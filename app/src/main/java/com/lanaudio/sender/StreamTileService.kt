@@ -11,14 +11,10 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.lanaudio.R
 
-/**
- * Quick Settings tile: tap to stop streaming, or to start it (which opens the app just long enough
- * for Android's capture prompt — that prompt can't be skipped).
- */
+/** Quick Settings tile. Starting goes through the app because of the capture prompt. */
 class StreamTileService : TileService() {
 
     companion object {
-        /** Ask the system to re-read the tile's state (call whenever streaming starts/stops). */
         fun refresh(context: Context) {
             runCatching {
                 requestListeningState(context, ComponentName(context, StreamTileService::class.java))

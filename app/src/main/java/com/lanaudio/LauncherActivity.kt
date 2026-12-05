@@ -9,10 +9,7 @@ import android.os.Bundle
 import com.lanaudio.receiver.BlackActivity
 import com.lanaudio.sender.MainActivity
 
-/**
- * The app's single entry point. A TV opens the receiver (black screen); anything else opens
- * the sender (music-player screen). No UI of its own: it forwards and finishes immediately.
- */
+/** Opens the receiver on a TV and the sender everywhere else. */
 class LauncherActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

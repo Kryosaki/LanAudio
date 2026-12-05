@@ -3,6 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Version: CI passes -PappVersion=2.4.0 from the release tag; local builds use the default below.
+// versionCode is derived from it (2.4.0 → 20400) so the in-app updater can compare versions.
+val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: "2.3.0"
+val appVersionCode = appVersion.split(".").map { it.toIntOrNull() ?: 0 }.let { p ->
+    (p.getOrElse(0) { 0 } * 10000) + (p.getOrElse(1) { 0 } * 100) + p.getOrElse(2) { 0 }
+}
+// GitHub "owner/repo" the app checks for updates (set in gradle.properties).
+val updateRepo = (findProperty("lanaudio.updateRepo") as String?) ?: ""
+
 android {
     namespace = "com.lanaudio"
     compileSdk = 35
@@ -12,8 +21,9 @@ android {
         applicationId = "com.lanaudio.app"
         minSdk = 29          // AudioPlaybackCapture needs Android 10; every Google TV is newer than that
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = appVersionCode
+        versionName = appVersion
+        buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
     }
 
     buildTypes {
@@ -30,6 +40,9 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+    buildFeatures {
+        buildConfig = true
     }
 }
 

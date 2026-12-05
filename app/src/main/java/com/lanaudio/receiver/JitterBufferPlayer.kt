@@ -15,26 +15,18 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * PCM jitter buffer in front of a streaming AudioTrack.
+ * Jitter buffer + AudioTrack.
  *
- *  - Network thread calls [enqueue] with each 10 ms chunk.
- *  - Playback thread waits until [targetMs] of audio is queued ("priming"), then writes chunks
- *    to the AudioTrack with blocking writes, so the track's clock paces consumption.
+ * Playback waits until [targetMs] is queued, then writes with WRITE_BLOCKING so the track's
+ * clock paces things. To handle clock drift between phone and TV, the playback rate is nudged
+ * by up to 0.1% to keep the queue near the target.
  *
- * Clock-drift correction: the phone's and TV's audio clocks never run at exactly the same speed,
- * so the queue slowly grows or shrinks. Every half second the player nudges the AudioTrack's
- * playback rate by up to ±0.1 % (far below what anyone can hear) to keep the queue at the target.
- * The old safety nets — re-prime on underrun, drop on a large overrun — remain, but should now
- * almost never fire.
- *
- * Auto buffer ([autoTarget]): on any underrun the target rises 40 ms at once. It only comes down
- * (by 10 ms) after 2 minutes with no dropout in which the queue never dipped below 60 ms, so it
- * settles instead of see-sawing. Bounds 80–400 ms. [onTargetLearned] lets the service remember
- * the learned value, so the next session starts where this one ended.
+ * With [autoTarget] on, an underrun raises the target by 40 ms; after 2 minutes without one
+ * (and plenty of headroom) it drops by 10 ms. Range 80-400 ms.
  */
 class JitterBufferPlayer(@Volatile var targetMs: Int, @Volatile var autoTarget: Boolean) {
 
-    /** Called (on the playback thread) whenever auto mode changes the target. */
+    /** Called on the playback thread. */
     @Volatile var onTargetLearned: ((Int) -> Unit)? = null
 
     private val lock = ReentrantLock()
@@ -50,18 +42,16 @@ class JitterBufferPlayer(@Volatile var targetMs: Int, @Volatile var autoTarget: 
     @Volatile private var track: AudioTrack? = null
     private var thread: Thread? = null
 
-    /** 0..100, applied with a perceptual curve. */
+    /** 0..100 */
     @Volatile var volumePercent = 100
         private set
 
-    /** Current drift correction in parts per million (for the stats line). */
     @Volatile var driftPpm = 0
         private set
 
     val underruns = AtomicLong()
     val drops = AtomicLong()
 
-    /** (Re)creates the AudioTrack if the stream format changed. Cheap no-op otherwise. */
     @Synchronized
     fun configure(rate: Int, ch: Int) {
         if (rate == sampleRate && ch == channels && track != null) return
@@ -70,8 +60,7 @@ class JitterBufferPlayer(@Volatile var targetMs: Int, @Volatile var autoTarget: 
         val mask = if (ch == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
         val minBuf = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
         val bpms = rate * ch * 2 / 1000
-        // Default performance mode (not LOW_LATENCY): only a normal track can change its playback
-        // rate, which drift correction needs. It adds ~10–20 ms, well inside the jitter buffer.
+        // Not LOW_LATENCY: fast tracks can't change their playback rate.
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -108,7 +97,7 @@ class JitterBufferPlayer(@Volatile var targetMs: Int, @Volatile var autoTarget: 
 
     private fun applyVolume(t: AudioTrack) {
         val v = volumePercent / 100f
-        runCatching { t.setVolume(v * v) } // squared ≈ perceived loudness
+        runCatching { t.setVolume(v * v) }
     }
 
     fun enqueue(data: ByteArray) {
@@ -130,7 +119,6 @@ class JitterBufferPlayer(@Volatile var targetMs: Int, @Volatile var autoTarget: 
         }
     }
 
-    /** Drops everything queued (e.g. when the sender disconnects). */
     fun flush() {
         lock.withLock {
             queue.clear()
@@ -179,7 +167,7 @@ class JitterBufferPlayer(@Volatile var targetMs: Int, @Volatile var autoTarget: 
         var windowMin = Int.MAX_VALUE
 
         try {
-            // `track === t` makes a stale thread exit even if a join timed out during reconfigure.
+            // track !== t means we were replaced by configure()
             while (running && track === t) {
                 var underran = false
                 val chunk: ByteArray? = lock.withLock {
@@ -234,7 +222,7 @@ class JitterBufferPlayer(@Volatile var targetMs: Int, @Volatile var autoTarget: 
                     val now = SystemClock.uptimeMillis()
                     if (now - lastControl >= 500) {
                         lastControl = now
-                        // Drift control: 25 ppm per ms of error, capped at ±1000 ppm (0.1 %).
+                        // 25 ppm per ms of error, max 1000 ppm
                         val ppm = ((fillEma - targetMs) * 25f).roundToInt().coerceIn(-1000, 1000)
                         val rate = (baseRate * (1.0 + ppm / 1_000_000.0)).roundToInt()
                         if (rate != lastRate && runCatching { t.setPlaybackRate(rate) }.getOrNull() == AudioTrack.SUCCESS) {

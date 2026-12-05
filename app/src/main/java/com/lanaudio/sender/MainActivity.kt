@@ -6,12 +6,14 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
@@ -22,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -34,23 +37,23 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import com.lanaudio.R
 import com.lanaudio.protocol.LanAudioProtocol
-import com.lanaudio.ui.LevelMeterView
-import com.google.android.material.chip.ChipGroup
-import com.google.android.material.slider.Slider
 import com.lanaudio.ui.ArtColors
-import android.graphics.Bitmap
-import android.os.SystemClock
+import com.lanaudio.ui.LevelMeterView
+import com.lanaudio.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Phone screen: a music-player layout (album art, title, transport) plus the TV bar. */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SharedPreferences
@@ -76,11 +79,9 @@ class MainActivity : AppCompatActivity() {
     private var receivers: List<DiscoveredReceiver> = emptyList()
     private var sheet: SheetViews? = null
 
-    /** Accent picked from the current album art (green until there is art). */
     private var accent = 0
     private var accentFor: Bitmap? = null
 
-    /** Views inside the "TV and options" bottom sheet while it is open. */
     private class SheetViews(
         val dialog: BottomSheetDialog,
         val list: LinearLayout,
@@ -99,9 +100,9 @@ class MainActivity : AppCompatActivity() {
         val sleepSummary: TextView,
         val autoStopChips: ChipGroup,
         val macInput: TextInputEditText,
+        val updateSummary: TextView,
     )
 
-    /** Step 1: runtime permissions (RECORD_AUDIO is mandatory for playback capture). */
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
@@ -111,7 +112,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    /** Step 2: MediaProjection consent dialog. Step 3 (FGS start) happens in the callback. */
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // targetSdk 35 draws edge-to-edge: pad the content clear of the status/nav bars.
+        // Edge-to-edge (targetSdk 35)
         val content = findViewById<View>(R.id.content)
         val padTop = content.paddingTop
         val padBottom = content.paddingBottom
@@ -207,7 +207,6 @@ class MainActivity : AppCompatActivity() {
                     }
             }
         }
-        // Progress line + times, and the sleep-timer countdown: tick twice a second.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
@@ -219,7 +218,101 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Updater.state.collect {
+                    renderUpdate()
+                    render(SenderState.status.value)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { Updater.check(this@MainActivity) }
+        }
+        banner.setOnClickListener {
+            if (Updater.state.value is Updater.State.Available) onUpdateTapped()
+        }
+
         handleAutostart(intent)
+    }
+
+    private var checkedForMismatch = false
+    private var pairDialog: AlertDialog? = null
+    private var pairInputLayout: TextInputLayout? = null
+
+    /** Shown while the TV is waiting for its pairing code. */
+    private fun renderPairing(s: SenderState.Status) {
+        val needed = s.running && s.connected && s.pairingNeeded
+        if (!needed) {
+            pairDialog?.dismiss()
+            pairDialog = null
+            return
+        }
+        if (pairDialog == null) {
+            val layout = TextInputLayout(this).apply {
+                hint = "4-digit code"
+                setPadding(64, 24, 64, 0)
+            }
+            val input = TextInputEditText(layout.context).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                filters = arrayOf(android.text.InputFilter.LengthFilter(4))
+            }
+            layout.addView(input)
+            pairInputLayout = layout
+            pairDialog = MaterialAlertDialogBuilder(this)
+                .setTitle("Pair with your TV")
+                .setMessage(
+                    "Enter the code shown on the TV. If you don't see one, open LAN Audio on the TV. " +
+                        "You only need to do this once."
+                )
+                .setView(layout)
+                .setCancelable(false)
+                .setPositiveButton("Pair", null)
+                .setNegativeButton("Cancel") { _, _ ->
+                    pairDialog = null
+                    startService(CaptureService.commandIntent(this, CaptureService.ACTION_STOP))
+                }
+                .create().also { d ->
+                    d.setOnShowListener {
+                        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            val code = input.text?.toString()?.trim().orEmpty()
+                            if (code.length != 4) {
+                                layout.error = "Enter all 4 digits"
+                            } else {
+                                layout.error = null
+                                startService(
+                                    CaptureService.commandIntent(this, CaptureService.ACTION_PAIR)
+                                        .putExtra(CaptureService.EXTRA_CODE, code)
+                                )
+                            }
+                        }
+                    }
+                    d.show()
+                }
+        }
+        pairInputLayout?.error = s.pairingError
+    }
+
+    private fun onUpdateTapped() {
+        lifecycleScope.launch {
+            when (Updater.state.value) {
+                is Updater.State.Available -> Updater.downloadAndInstall(this@MainActivity)
+                is Updater.State.Downloading, Updater.State.Installing, Updater.State.Checking -> Unit
+                else -> Updater.check(this@MainActivity, force = true)
+            }
+        }
+    }
+
+    private fun renderUpdate() {
+        val v = sheet ?: return
+        v.updateSummary.text = when (val u = Updater.state.value) {
+            Updater.State.Idle, Updater.State.UpToDate -> "Version ${Updater.currentVersion} · tap to check"
+            Updater.State.Checking -> "Checking…"
+            is Updater.State.Available -> "Version ${u.version} available · tap to install"
+            is Updater.State.Downloading -> "Downloading ${u.version}… ${u.percent}%"
+            Updater.State.Installing -> "Installing…"
+            is Updater.State.Failed -> u.message
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -227,7 +320,7 @@ class MainActivity : AppCompatActivity() {
         handleAutostart(intent)
     }
 
-    /** Started from the Quick Settings tile or the widget: go straight to the capture prompt. */
+    /** From the QS tile / widget. */
     private fun handleAutostart(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_AUTOSTART, false) != true) return
         intent.removeExtra(EXTRA_AUTOSTART)
@@ -242,7 +335,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        NowPlayingTracker.refresh(this) // picks up a freshly granted Notification access
+        NowPlayingTracker.refresh(this) // in case notification access was just granted
         renderSheet()
     }
 
@@ -251,8 +344,6 @@ class MainActivity : AppCompatActivity() {
         NowPlayingTracker.release()
         super.onStop()
     }
-
-    // ------------------------------------------------------------------ start flow
 
     private fun beginStart() {
         val host = prefs.getString(KEY_HOST, "").orEmpty()
@@ -271,7 +362,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestProjection() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
-        // Android 14+: force "entire screen" so the user isn't offered single-app sharing.
+        // Skip the "single app" option on 14+, we want the whole device's audio.
         val intent = if (Build.VERSION.SDK_INT >= 34) {
             mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
         } else {
@@ -295,15 +386,12 @@ class MainActivity : AppCompatActivity() {
             val r = receivers.first()
             selectReceiver(r.host, r.port, r.name)
         } else {
-            // Keep the saved name fresh if the TV is discovered under the same address.
             val host = prefs.getString(KEY_HOST, "")
             receivers.firstOrNull { it.host == host }?.let {
                 if (prefs.getString(KEY_NAME, null) != it.name) prefs.edit().putString(KEY_NAME, it.name).apply()
             }
         }
     }
-
-    // ------------------------------------------------------------------ rendering
 
     private fun render(s: SenderState.Status) {
         val (fg, label) = when {
@@ -315,17 +403,25 @@ class MainActivity : AppCompatActivity() {
         statusDot.backgroundTintList = ColorStateList.valueOf(if (fg == 0) accent else getColor(fg))
         statusText.setText(label)
         renderSleepStatus(s)
+        renderPairing(s)
 
+        if (s.versionNote != null && !checkedForMismatch) {
+            checkedForMismatch = true
+            lifecycleScope.launch { Updater.check(this@MainActivity, force = true) }
+        }
+        val update = Updater.state.value as? Updater.State.Available
         val bannerText = when {
             s.versionNote != null -> s.versionNote
             s.captureBlocked -> getString(R.string.capture_blocked)
             s.error && !s.running -> s.message
             s.running && !s.connected -> s.message
+            update != null -> "LAN Audio ${update.version} is available. Tap to install."
             else -> null
         }
         banner.visibility = if (bannerText != null) View.VISIBLE else View.GONE
         banner.text = bannerText
-        val warnOnly = (s.running && !s.connected && !s.captureBlocked) || s.versionNote != null
+        val warnOnly = (s.running && !s.connected && !s.captureBlocked) || s.versionNote != null ||
+            (bannerText != null && update != null && bannerText.startsWith("LAN Audio"))
         banner.setBackgroundColor(getColor(if (warnOnly) R.color.warn_container else R.color.bad_container))
         banner.setTextColor(getColor(if (warnOnly) R.color.warn else R.color.bad))
 
@@ -334,7 +430,6 @@ class MainActivity : AppCompatActivity() {
             levelMeter.setLevel(if (s.running && s.connected) s.level else 0f)
         }
 
-        // Outlined pill, like the TV: green text to start, quiet grey to stop.
         toggleButton.setText(if (s.running) R.string.stop else R.string.start)
         toggleButton.setTextColor(if (s.running) getColor(R.color.text_dim) else accent)
         captureHint.visibility = if (s.running) View.GONE else View.VISIBLE
@@ -390,8 +485,6 @@ class MainActivity : AppCompatActivity() {
         playButton.setImageResource(if (t.playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
 
-    // ------------------------------------------------------------------ "TV and options" sheet
-
     private fun openSheet() {
         if (sheet != null) return
         val dialog = BottomSheetDialog(this)
@@ -415,10 +508,13 @@ class MainActivity : AppCompatActivity() {
             sleepSummary = v.findViewById(R.id.sleepSummary),
             autoStopChips = v.findViewById(R.id.autoStopChips),
             macInput = v.findViewById(R.id.macInput),
+            updateSummary = v.findViewById(R.id.updateSummary),
         )
         sheet = views
 
-        // Optional Wake-on-LAN.
+        v.findViewById<View>(R.id.updateRow).setOnClickListener { onUpdateTapped() }
+        renderUpdate()
+
         views.macInput.setText(SenderPrefs.tvMac(this))
         v.findViewById<View>(R.id.wakeButton).setOnClickListener {
             val mac = views.macInput.text?.toString()?.trim().orEmpty()
@@ -431,7 +527,6 @@ class MainActivity : AppCompatActivity() {
             toast("Wake-up sent. If the TV supports it, it should turn on in a few seconds.")
         }
 
-        // TV volume: live while dragging; the service forwards it to the TV.
         val vol = SenderPrefs.tvVolume(this)
         views.volumeSlider.value = vol.toFloat()
         views.volumeValue.text = "$vol%"
@@ -451,7 +546,6 @@ class MainActivity : AppCompatActivity() {
         }
         v.findViewById<View>(R.id.volumeKeysRow).setOnClickListener { views.volumeKeysSwitch.toggle() }
 
-        // Sleep timer (only while streaming).
         val s0 = SenderState.status.value
         views.sleepChips.check(
             when {
@@ -472,7 +566,6 @@ class MainActivity : AppCompatActivity() {
             startService(CaptureService.valueIntent(this, CaptureService.ACTION_SLEEP, minutes))
         }
 
-        // Auto-stop when paused.
         views.autoStopChips.check(
             when (SenderPrefs.autoStopMin(this)) { 0 -> R.id.autoOff; 30 -> R.id.auto30; else -> R.id.auto10 }
         )
@@ -561,9 +654,6 @@ class MainActivity : AppCompatActivity() {
         v.manualToggle.setText(if (visible) R.string.manual_hide else R.string.manual_show)
     }
 
-    // ------------------------------------------------------------------ progress, sleep, colours
-
-    /** While the finger is down, the line follows it; on release, Limusic seeks there. */
     private var seekingFraction = -1f
 
     @SuppressLint("ClickableViewAccessibility")
@@ -607,6 +697,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderSleepStatus(s: SenderState.Status) {
         val base = getString(
             when {
+                s.running && s.connected && s.pairingNeeded -> R.string.status_pairing
                 s.running && s.connected -> R.string.status_live
                 s.running -> R.string.status_connecting
                 s.error -> R.string.status_error
@@ -653,7 +744,6 @@ class MainActivity : AppCompatActivity() {
         return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
     }
 
-    /** Pick an accent from the album art (off the main thread) and recolour the screen. */
     private fun updateAccent(art: Bitmap?) {
         if (art === accentFor) return
         accentFor = art
@@ -666,8 +756,6 @@ class MainActivity : AppCompatActivity() {
             render(SenderState.status.value)
         }
     }
-
-    // ------------------------------------------------------------------ system settings
 
     private fun openNotificationAccess() {
         toast(getString(R.string.allow_song_info_hint))
@@ -682,7 +770,7 @@ class MainActivity : AppCompatActivity() {
             .onFailure { runCatching { startActivity(list) } }
     }
 
-    @SuppressLint("BatteryLife") // sideloaded personal app; the exemption is the whole point
+    @SuppressLint("BatteryLife") // not on the Play Store
     private fun openBatterySettings() {
         val pm = getSystemService(PowerManager::class.java)
         val intent = if (!pm.isIgnoringBatteryOptimizations(packageName)) {
@@ -699,7 +787,6 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     companion object {
-        /** Extra: open straight into the start flow (Quick Settings tile, widget). */
         const val EXTRA_AUTOSTART = "autostart"
 
         private const val KEY_HOST = "host"

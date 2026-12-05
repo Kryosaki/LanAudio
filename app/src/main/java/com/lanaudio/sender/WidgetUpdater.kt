@@ -17,14 +17,12 @@ import android.view.View
 import android.widget.RemoteViews
 import com.lanaudio.R
 
-/** Home-screen widget: artwork, title, artist, ⏮ ⏯ ⏭ and a Start/Stop button. */
 class LanAudioWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         WidgetUpdater.update(context)
     }
 }
 
-/** Handles the widget's transport buttons (they control Limusic). */
 class WidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         NowPlayingTracker.bind(context)
@@ -83,7 +81,7 @@ object WidgetUpdater {
         v.setOnClickPendingIntent(R.id.widgetPlay, broadcast(app, ACTION_PLAY, 2))
         v.setOnClickPendingIntent(R.id.widgetNext, broadcast(app, ACTION_NEXT, 3))
 
-        // Start needs Android's capture prompt, so it opens the app; Stop goes straight to the service.
+        // Starting needs the capture prompt, so open the app for that.
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val toggle = if (s.running) {
             PendingIntent.getService(
@@ -116,7 +114,7 @@ object WidgetUpdater {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-    /** 192 px rounded-corner copy of the artwork (widgets can't clip images themselves). */
+    // RemoteViews can't clip, so round the corners ourselves
     private fun rounded(src: Bitmap): Bitmap {
         if (src === lastArt) lastRounded?.let { return it }
         val size = 192

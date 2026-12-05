@@ -2,34 +2,37 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Runs on phones and TVs: require nothing that only one of them has -->
+    <!-- Same APK runs on phones and TVs -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- Network transport + mDNS discovery -->
+    <!-- Network + mDNS -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- Sender (phone): AudioPlaybackCapture needs RECORD_AUDIO + a MediaProjection grant -->
+    <!-- Playback capture (phone) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Foreground services that survive screen lock (phone) / backgrounding (TV) -->
+    <!-- Foreground services -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- TV: start listening when the TV boots (connectedDevice FGS is allowed from boot) -->
+    <!-- Self-update -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <!-- Start receiver on boot (TV) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
-    <!-- allowAudioPlaybackCapture="false": never capture our own audio (belt-and-braces with excludeUid). -->
     <application
         android:allowBackup="false"
         android:allowAudioPlaybackCapture="false"
@@ -40,7 +43,7 @@
         android:theme="@style/Theme.LanAudio"
         tools:targetApi="35">
 
-        <!-- Entry point on both devices: forwards to the TV or phone screen, then finishes. -->
+        <!-- Picks the phone or TV UI -->
         <activity
             android:name=".LauncherActivity"
             android:exported="true"
@@ -52,7 +55,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Phone: sender UI -->
+        <!-- Phone -->
         <activity
             android:name=".sender.MainActivity"
             android:exported="false"
@@ -64,9 +67,7 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection"
             android:stopWithTask="false" />
-
-        <!-- Lets the phone read what Limusic is playing (title, artist, artwork) once the user
-             grants Notification access. It reads nothing from notifications themselves. -->
+        <!-- Needed to read other apps' media sessions (now playing info). -->
         <service
             android:name=".sender.NowPlayingListener"
             android:exported="true"
@@ -77,7 +78,6 @@
             </intent-filter>
         </service>
 
-        <!-- Phone: Quick Settings tile -->
         <service
             android:name=".sender.StreamTileService"
             android:exported="true"
@@ -89,7 +89,6 @@
             </intent-filter>
         </service>
 
-        <!-- Phone: home-screen widget -->
         <receiver
             android:name=".sender.LanAudioWidget"
             android:exported="true"
@@ -106,7 +105,7 @@
             android:name=".sender.WidgetActionReceiver"
             android:exported="false" />
 
-        <!-- TV: receiver UI -->
+        <!-- TV -->
         <activity
             android:name=".receiver.BlackActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
@@ -119,6 +118,10 @@
             android:name=".receiver.ReceiverService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|connectedDevice" />
+
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".receiver.BootReceiver"

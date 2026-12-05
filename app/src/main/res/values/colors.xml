@@ -21,7 +21,7 @@
     <color name="art_bg">#0E1318</color>
     <color name="art_stroke">#1A2129</color>
 
-    <!-- TV: deliberately dim, it sits on an otherwise black panel -->
+    <!-- TV (kept dim) -->
     <color name="tv_title">#B9C2CB</color>
     <color name="tv_artist">#7D8893</color>
     <color name="tv_detail">#59636D</color>

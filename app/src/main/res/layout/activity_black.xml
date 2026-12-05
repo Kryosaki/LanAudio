@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- TV: pure black; info overlay (concept A+), visualizer (V2) in its own band below, settings card. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -10,7 +9,6 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Info area: everything above the visualizer band, content centred in it -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -76,7 +74,6 @@
                     android:layout_height="2dp"
                     android:layout_marginTop="18dp" />
 
-                <!-- Elapsed / duration, under the line like the phone -->
                 <LinearLayout
                     android:id="@+id/timeRow"
                     android:layout_width="300dp"
@@ -125,7 +122,6 @@
                         android:textSize="11sp" />
                 </LinearLayout>
 
-                <!-- On-screen controls: ◀▶ to choose, OK to press -->
                 <LinearLayout
                     android:id="@+id/controlsRow"
                     android:layout_width="wrap_content"
@@ -193,7 +189,6 @@
             </LinearLayout>
         </FrameLayout>
 
-        <!-- Visualizer band: draws only inside its own box, never over the info above -->
         <com.lanaudio.receiver.VisualizerView
             android:id="@+id/visualizer"
             android:layout_width="match_parent"
@@ -212,7 +207,6 @@
         android:textColor="@color/tv_faint"
         android:textSize="11sp" />
 
-    <!-- Settings card (OK on the remote) -->
     <LinearLayout
         android:id="@+id/settingsCard"
         android:layout_width="580dp"

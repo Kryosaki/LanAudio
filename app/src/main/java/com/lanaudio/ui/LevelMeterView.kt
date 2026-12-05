@@ -10,7 +10,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Segmented audio level meter with fast attack and smooth fall-off. Level is 0..1. */
+/** Level meter, or a thin line when segments = 1 (also used as a progress bar). */
 class LevelMeterView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : View(context, attrs) {
@@ -26,10 +26,8 @@ class LevelMeterView @JvmOverloads constructor(
     private var shown = 0f
     private var target = 0f
 
-    /** Line mode only: grow from the left edge (a progress bar) instead of from the centre. */
     var anchorStart = false
 
-    /** Jump straight to [fraction] with no fall-off animation (used for playback progress). */
     fun setProgress(fraction: Float) {
         target = fraction.coerceIn(0f, 1f)
         shown = target
@@ -45,7 +43,6 @@ class LevelMeterView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         val h = height.toFloat()
         if (segments <= 1) {
-            // Thin line mode: dim track with a centred bar whose width follows the level.
             paint.color = offColor
             rect.set(0f, 0f, width.toFloat(), h)
             canvas.drawRoundRect(rect, h / 2f, h / 2f, paint)
