@@ -6,6 +6,25 @@ It's one APK. Installed on a phone, it opens the sender: a now-playing screen wi
 
 Requirements: Android 10 or newer on the phone (needed for playback capture), and Android TV / Google TV 10 or newer on the TV.
 
+## Download
+
+Get the latest APK from the [Releases page](https://github.com/Kryosaki/LanAudio/releases/latest), or use this link, which always points to the newest version:
+
+```
+https://github.com/Kryosaki/LanAudio/releases/latest/download/LanAudio.apk
+```
+
+**On the phone:** open that link in your browser and install it. Android will ask you to allow installs from your browser the first time.
+
+**On the TV:** the easiest way is the free [Downloader](https://www.aftvnews.com/downloader/) app from the Google Play Store.
+
+1. Install Downloader on the TV and open it.
+2. Type the link above into its address box and press Go.
+3. Allow Downloader to install apps when the TV asks (Settings, Apps, Security & restrictions, Unknown sources).
+4. Install LAN Audio, then open it from the Apps row.
+
+After the first install, both devices update themselves from this page.
+
 ## Building
 
 Open the project folder in Android Studio and let Gradle sync. To build from the command line instead (JDK 17+ and the Android SDK are required):
