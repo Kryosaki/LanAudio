@@ -20,7 +20,7 @@
     <color name="ring">#2A333C</color>
     <color name="divider">#141A20</color>
     <color name="pill">#11161B</color>
-    <color name="pill_text">#8A949E</color>
+    <color name="pill_label">#8A949E</color>
     <color name="art_bg">#0E1318</color>
     <color name="art_stroke">#1A2129</color>
 
