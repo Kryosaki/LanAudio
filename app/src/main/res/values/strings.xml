@@ -54,4 +54,10 @@
     <string name="song_info_needed">Tap to allow notification access</string>
     <string name="capture_hint">When Android asks what to share, choose “Entire screen”. Only audio is captured.</string>
     <string name="capture_blocked">Music is playing, but the captured audio is pure silence. The playing app may block audio capture.</string>
+    <string name="quality_title">Audio quality</string>
+    <string name="quality_summary">Compressed uses about a tenth of the bandwidth. Try it if the audio skips.</string>
+    <string name="quality_lossless">Lossless</string>
+    <string name="quality_compressed">Compressed</string>
+    <string name="logs_title">Share logs</string>
+    <string name="logs_summary">Saves the phone\'s log, and the TV\'s if it\'s connected</string>
 </resources>

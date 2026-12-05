@@ -29,6 +29,8 @@ object LanAudioProtocol {
     const val MAGIC = 0x4C415544
     const val VERSION = 1
     const val CODEC_PCM16 = 1
+    /** One Opus packet (20 ms). Only sent to TVs whose hello says {"opus": true}. */
+    const val CODEC_OPUS = 2
     /** Now playing: title, artist, album, playing, source, duration, position, speed (JSON). */
     const val CODEC_META = 0x10
     /** JPEG; empty = no artwork. */
@@ -42,6 +44,8 @@ object LanAudioProtocol {
     const val CODEC_PAIR = 0x15
     /** TV -> phone, one byte (CMD_*). */
     const val CODEC_COMMAND = 0x14
+    /** Phone -> TV: empty, asks for logs. TV -> phone: its log as UTF-8 text. */
+    const val CODEC_LOGS = 0x16
     const val CMD_PLAY_PAUSE = 1
     const val CMD_NEXT = 2
     const val CMD_PREVIOUS = 3
@@ -80,11 +84,12 @@ class PacketWriter(private val out: OutputStream) {
         timestampNanos: Long,
         sampleRate: Int = LanAudioProtocol.SAMPLE_RATE,
         channels: Int = LanAudioProtocol.CHANNELS,
+        codec: Int = LanAudioProtocol.CODEC_PCM16,
     ) {
         header.clear()
         header.putInt(LanAudioProtocol.MAGIC)
         header.put(LanAudioProtocol.VERSION.toByte())
-        header.put(LanAudioProtocol.CODEC_PCM16.toByte())
+        header.put(codec.toByte())
         header.put(channels.toByte())
         header.put(0.toByte())
         header.putInt(sampleRate)
@@ -134,7 +139,7 @@ class PacketReader(private val input: DataInputStream) {
         val ts = header.getLong()
         val len = header.getInt()
         if (len < 0 || len > LanAudioProtocol.MAX_PAYLOAD) throw IOException("Bad payload length $len")
-        if (codec == LanAudioProtocol.CODEC_PCM16) {
+        if (codec == LanAudioProtocol.CODEC_PCM16 || codec == LanAudioProtocol.CODEC_OPUS) {
             if (channels !in 1..2) throw IOException("Unsupported channel count $channels")
             if (sampleRate !in 8_000..192_000) throw IOException("Unsupported sample rate $sampleRate")
         }

@@ -17,6 +17,7 @@ object ReceiverState {
         val client: String? = null,
         val sampleRate: Int = 0,
         val channels: Int = 0,
+        val compressed: Boolean = false,
         val bufferedMs: Int = 0,
         val targetMs: Int = ReceiverPrefs.DEFAULT_TARGET_MS,
         val underruns: Long = 0,

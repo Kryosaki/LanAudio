@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.lanaudio.R
 import com.lanaudio.protocol.LanAudioProtocol
+import com.lanaudio.protocol.Opus
 import com.lanaudio.protocol.PacketReader
 import com.lanaudio.protocol.PacketWriter
 import java.io.BufferedInputStream
@@ -54,12 +55,14 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -87,6 +90,18 @@ class CaptureService : Service() {
         const val EXTRA_CODE = "code"
         /** Volume percent, or sleep minutes (0 = off, -1 = end of song). */
         const val EXTRA_VALUE = "value"
+
+        @Volatile private var instance: CaptureService? = null
+
+        /** Asks the connected TV for its log. Null if not streaming, the TV is too old, or it times out. */
+        suspend fun fetchTvLogs(): String? {
+            val service = instance ?: return null
+            if (!service.tvSendsLogs || !SenderState.status.value.connected) return null
+            val result = CompletableDeferred<String>()
+            service.pendingLogs = result
+            service.logsRequested = true
+            return withTimeoutOrNull(6_000) { result.await() }
+        }
 
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_RESULT_DATA = "resultData"
@@ -153,6 +168,10 @@ class CaptureService : Service() {
     @Volatile private var artJpeg: ByteArray = ByteArray(0)
     private val metaDirty = AtomicBoolean(true)
     @Volatile private var pendingPair: ByteArray? = null
+    @Volatile private var tvPlaysOpus = false
+    @Volatile private var tvSendsLogs = false
+    @Volatile private var logsRequested = false
+    @Volatile private var pendingLogs: CompletableDeferred<String>? = null
     private val artDirty = AtomicBoolean(true)
     private var lastArt: Bitmap? = null
     private var lastTitle: String? = null
@@ -196,6 +215,7 @@ class CaptureService : Service() {
         audioManager = getSystemService(AudioManager::class.java)
         notificationManager = getSystemService(NotificationManager::class.java)
         createChannels()
+        instance = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -217,6 +237,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         stopStreaming()
         scope.cancel()
         super.onDestroy()
@@ -493,6 +514,10 @@ class CaptureService : Service() {
                 artDirty.set(true)
 
                 val writer = PacketWriter(BufferedOutputStream(s.getOutputStream(), 8 * 1024))
+                tvPlaysOpus = false
+                tvSendsLogs = false
+                var compress = SenderPrefs.compressed(this)
+                var sentOpus: Boolean? = null
                 // No hello back within a few seconds means the TV app is too old.
                 helloReceived = false
                 writer.writeControl(LanAudioProtocol.CODEC_HELLO, helloJson())
@@ -512,15 +537,48 @@ class CaptureService : Service() {
                         pendingPair = null
                         writer.writeControl(LanAudioProtocol.CODEC_PAIR, it)
                     }
+                    if (logsRequested) {
+                        logsRequested = false
+                        writer.writeControl(LanAudioProtocol.CODEC_LOGS, ByteArray(0))
+                    }
                     if (volumeDirty.getAndSet(false)) {
                         writer.writeControl(LanAudioProtocol.CODEC_VOLUME, byteArrayOf(tvVolume.toByte()))
                     }
                     val c = queue.poll(250, TimeUnit.MILLISECONDS) ?: continue
-                    writer.write(c.data, c.length, sequence++, c.timestampNanos)
+
+                    val opus = compress && tvPlaysOpus && opusWorks
+                    if (opus) {
+                        try {
+                            val enc = encoder ?: Opus.Encoder().also { encoder = it }
+                            enc.encode(c.data, c.length) { packet ->
+                                writer.write(
+                                    packet, packet.size, sequence++, c.timestampNanos,
+                                    codec = LanAudioProtocol.CODEC_OPUS,
+                                )
+                            }
+                        } catch (e: IOException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Encoder missing or broken on this phone: stay on PCM for this session.
+                            Log.w(TAG, "Opus encoder failed, using PCM", e)
+                            opusWorks = false
+                            releaseEncoder()
+                            writer.write(c.data, c.length, sequence++, c.timestampNanos)
+                        }
+                    } else {
+                        writer.write(c.data, c.length, sequence++, c.timestampNanos)
+                    }
+                    if (sentOpus != opus) {
+                        sentOpus = opus
+                        val text = if (opus) "Streaming compressed audio (Opus ${Opus.BITRATE / 1000} kbps)"
+                        else "Streaming 48 kHz / 16-bit stereo PCM"
+                        SenderState.update { it.copy(message = text) }
+                    }
                     sent++
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastStatus >= 1_000) {
                         lastStatus = now
+                        compress = SenderPrefs.compressed(this)
                         SenderState.update { it.copy(packetsSent = sent, dropped = dropped.get()) }
                     }
                 }
@@ -544,8 +602,17 @@ class CaptureService : Service() {
             } finally {
                 runCatching { s.close() }
                 if (socket === s) socket = null
+                releaseEncoder()
             }
         }
+    }
+
+    private var encoder: Opus.Encoder? = null
+    @Volatile private var opusWorks = true
+
+    private fun releaseEncoder() {
+        encoder?.let { runCatching { it.release() } }
+        encoder = null
     }
 
     /** Peak absolute sample; 0 means digital silence. */
@@ -698,7 +765,13 @@ class CaptureService : Service() {
                             val json = runCatching { JSONObject(String(buf, Charsets.UTF_8)) }.getOrNull()
                             val level = json?.optInt("level", 0) ?: 0
                             val paired = json?.optBoolean("paired", true) ?: true
+                            tvPlaysOpus = json?.optBoolean("opus") ?: false
+                            tvSendsLogs = json?.optBoolean("logs") ?: false
                             mainHandler.post { onTvHello(level, paired) }
+                        }
+                        LanAudioProtocol.CODEC_LOGS -> {
+                            pendingLogs?.complete(String(buf, Charsets.UTF_8))
+                            pendingLogs = null
                         }
                         LanAudioProtocol.CODEC_PAIR -> {
                             val ok = runCatching {

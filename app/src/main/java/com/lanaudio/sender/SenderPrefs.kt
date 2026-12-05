@@ -31,6 +31,10 @@ object SenderPrefs {
 
     // minutes paused before we stop; 0 = never
     val AUTO_STOP_CHOICES = intArrayOf(0, 10, 30)
+    /** Send Opus instead of PCM (TV must support it). */
+    fun compressed(c: Context) = p(c).getBoolean("compressed", false)
+    fun setCompressed(c: Context, v: Boolean) = p(c).edit().putBoolean("compressed", v).apply()
+
     fun autoStopMin(c: Context) = p(c).getInt("auto_stop_min", 10)
     fun setAutoStopMin(c: Context, v: Int) = p(c).edit().putInt("auto_stop_min", v).apply()
 }

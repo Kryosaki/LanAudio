@@ -51,6 +51,53 @@ object Updater {
 
     val currentVersion: String get() = BuildConfig.VERSION_NAME
 
+    /**
+     * Release notes for the version now running, if it was just updated (not freshly installed)
+     * and they haven't been shown yet. Returns null otherwise. Only says yes once per version.
+     */
+    suspend fun whatsNew(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val seen = prefs.getInt("seenVersionCode", 0)
+        if (seen == BuildConfig.VERSION_CODE) return null
+        prefs.edit().putInt("seenVersionCode", BuildConfig.VERSION_CODE).apply()
+        if (!configured) return null
+        // Versions before this feature didn't record anything, so fall back to the install times.
+        val updated = if (seen != 0) seen < BuildConfig.VERSION_CODE else runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            info.lastUpdateTime > info.firstInstallTime
+        }.getOrDefault(false)
+        if (!updated) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val url = URL("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/tags/v$currentVersion")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "LanAudio-Updater")
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                }
+                try {
+                    if (conn.responseCode != 200) return@runCatching null
+                    plainNotes(JSONObject(conn.inputStream.bufferedReader().readText()).optString("body"))
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+    }
+
+    /** GitHub release notes are Markdown; keep it readable as plain text. */
+    private fun plainNotes(md: String): String? {
+        val lines = md.replace("\r", "").lines().map { line ->
+            line.trim()
+                .replace(Regex("^#+\\s*"), "")
+                .replace(Regex("^[-*]\\s+"), "• ")
+                .replace("**", "")
+                .replace("`", "")
+        }
+        return lines.joinToString("\n").trim().ifEmpty { null }
+    }
+
     /** At most every 6 hours unless [force]. */
     suspend fun check(context: Context, force: Boolean = false): State {
         if (!configured) return State.Failed("Updates aren't set up (no GitHub repository configured).")

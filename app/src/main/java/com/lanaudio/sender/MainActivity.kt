@@ -27,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -43,11 +44,13 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import com.lanaudio.AppLogs
 import com.lanaudio.R
 import com.lanaudio.protocol.LanAudioProtocol
 import com.lanaudio.ui.ArtColors
 import com.lanaudio.ui.LevelMeterView
 import com.lanaudio.update.Updater
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -228,6 +231,14 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { Updater.check(this@MainActivity) }
+        }
+        lifecycleScope.launch {
+            val notes = Updater.whatsNew(this@MainActivity) ?: return@launch
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("What's new in ${Updater.currentVersion}")
+                .setMessage(notes)
+                .setPositiveButton("OK", null)
+                .show()
         }
         banner.setOnClickListener {
             if (Updater.state.value is Updater.State.Available) onUpdateTapped()
@@ -575,6 +586,13 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        val qualityChips = v.findViewById<ChipGroup>(R.id.qualityChips)
+        qualityChips.check(if (SenderPrefs.compressed(this)) R.id.qualityCompressed else R.id.qualityLossless)
+        qualityChips.setOnCheckedStateChangeListener { _, ids ->
+            SenderPrefs.setCompressed(this, ids.firstOrNull() == R.id.qualityCompressed)
+        }
+        v.findViewById<View>(R.id.logsRow).setOnClickListener { shareLogs() }
+
         views.hostInput.setText(prefs.getString(KEY_HOST, ""))
         views.portInput.setText(prefs.getInt(KEY_PORT, LanAudioProtocol.DEFAULT_PORT).toString())
         views.muteSwitch.isChecked = prefs.getBoolean(KEY_MUTE, true)
@@ -793,5 +811,34 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_PORT = "port"
         private const val KEY_NAME = "name"
         private const val KEY_MUTE = "silence_phone"
+    }
+
+    private var sharingLogs = false
+
+    private fun shareLogs() {
+        if (sharingLogs) return
+        sharingLogs = true
+        Toast.makeText(this, "Collecting logs…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            try {
+                val tv = CaptureService.fetchTvLogs()
+                val file = withContext(Dispatchers.IO) {
+                    val phone = AppLogs.read("Phone (${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE})")
+                    val dir = File(cacheDir, "logs").apply { mkdirs() }
+                    File(dir, "lanaudio-logs.txt").apply {
+                        writeText(phone + "\n" + (tv ?: "===== TV: not connected, or its app is too old =====\n"))
+                    }
+                }
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", file)
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .putExtra(Intent.EXTRA_SUBJECT, "LAN Audio logs")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                startActivity(Intent.createChooser(send, "Share logs"))
+            } finally {
+                sharingLogs = false
+            }
+        }
     }
 }

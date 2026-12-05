@@ -28,8 +28,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.lanaudio.AppLogs
 import com.lanaudio.R
 import com.lanaudio.protocol.LanAudioProtocol
+import com.lanaudio.protocol.Opus
 import com.lanaudio.protocol.PacketReader
 import com.lanaudio.protocol.PacketWriter
 import java.io.BufferedInputStream
@@ -206,6 +208,7 @@ class ReceiverService : Service() {
         var phoneId = ""
         var code: String? = null
         var wrongCodes = 0
+        var decoder: Opus.Decoder? = null
         try {
             s.tcpNoDelay = true
             s.receiveBufferSize = 64 * 1024
@@ -233,7 +236,7 @@ class ReceiverService : Service() {
                 ReceiverState.update { it.copy(pairingCode = code, pairingPhone = name) }
             }
 
-            var lastFormat = 0L
+            var lastFormat = -1L
             var meterPeak = 0
             var meterPackets = 0
             while (!closed && (!authorized || clientSocket === s)) {
@@ -270,8 +273,10 @@ class ReceiverService : Service() {
                     continue
                 }
 
+                val compressed = h.codec == LanAudioProtocol.CODEC_OPUS
                 when (h.codec) {
-                    LanAudioProtocol.CODEC_PCM16 -> Unit
+                    LanAudioProtocol.CODEC_PCM16, LanAudioProtocol.CODEC_OPUS -> Unit
+                    LanAudioProtocol.CODEC_LOGS -> { sendLogs(); continue }
                     LanAudioProtocol.CODEC_META -> { onMeta(buf); continue }
                     LanAudioProtocol.CODEC_ART -> { onArt(buf); continue }
                     LanAudioProtocol.CODEC_VOLUME -> { onVolume(buf); continue }
@@ -279,28 +284,41 @@ class ReceiverService : Service() {
                     else -> continue // unknown type, newer sender
                 }
 
-                val format = (h.sampleRate.toLong() shl 8) or h.channels.toLong()
+                val format = (h.sampleRate.toLong() shl 9) or (h.channels.toLong() shl 1) or
+                    (if (compressed) 1L else 0L)
                 if (format != lastFormat) {
                     player.configure(h.sampleRate, h.channels)
                     lastFormat = format
-                    ReceiverState.update { it.copy(sampleRate = h.sampleRate, channels = h.channels) }
+                    decoder?.release()
+                    decoder = if (compressed) Opus.Decoder(h.channels) else null
+                    ReceiverState.update {
+                        it.copy(sampleRate = h.sampleRate, channels = h.channels, compressed = compressed)
+                    }
                 }
-                player.enqueue(buf)
-                packets.incrementAndGet()
 
-                val peak = peakOf(buf)
-                if (peak > meterPeak) meterPeak = peak
-                if (++meterPackets >= 10) {
-                    val level = toMeterLevel(meterPeak)
-                    ReceiverState.update { it.copy(level = level) }
-                    meterPeak = 0
-                    meterPackets = 0
+                fun play(pcm: ByteArray) {
+                    player.enqueue(pcm)
+                    packets.incrementAndGet()
+                    val peak = peakOf(pcm)
+                    if (peak > meterPeak) meterPeak = peak
+                    if (++meterPackets >= 10) {
+                        val level = toMeterLevel(meterPeak)
+                        ReceiverState.update { it.copy(level = level) }
+                        meterPeak = 0
+                        meterPackets = 0
+                    }
                 }
+                val dec = decoder
+                if (dec != null) dec.decode(buf) { play(it) } else play(buf)
             }
         } catch (e: IOException) {
             Log.i(TAG, "Sender $peer disconnected: ${e.message}")
+        } catch (e: Exception) {
+            // e.g. the Opus decoder failing; drop this connection and let the phone reconnect
+            Log.w(TAG, "Dropping $peer", e)
         } finally {
             runCatching { s.close() }
+            decoder?.let { runCatching { it.release() } }
             if (pairingSocket === s) clearPairing()
             if (clientSocket === s) {
                 clientSocket = null
@@ -356,9 +374,21 @@ class ReceiverService : Service() {
         main.post { updateSessionMetadata() }
     }
 
+    private val opusDecoding by lazy { runCatching { Opus.canDecode() }.getOrDefault(false) }
+
     private fun helloJson(): JSONObject = JSONObject()
         .put("level", LanAudioProtocol.FEATURE_LEVEL)
+        .put("opus", opusDecoding)
+        .put("logs", true)
         .put("version", runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull())
+
+    /** Our own log, for the phone's "Share logs". */
+    private fun sendLogs() {
+        Thread({
+            val text = AppLogs.read("TV (${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE})")
+            sendToPhone(LanAudioProtocol.CODEC_LOGS, text.toByteArray(Charsets.UTF_8))
+        }, "lanaudio-logs").start()
+    }
 
     private val random = SecureRandom()
     @Volatile private var pairingSocket: Socket? = null

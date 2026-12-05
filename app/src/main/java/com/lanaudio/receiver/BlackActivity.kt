@@ -1,5 +1,6 @@
 package com.lanaudio.receiver
 
+import android.app.AlertDialog
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -121,6 +122,14 @@ class BlackActivity : ComponentActivity() {
         applyKeepScreenOn()
         setVisualizerMode(ReceiverPrefs.visualizer(this))
         ReceiverService.start(this)
+        lifecycleScope.launch {
+            val notes = Updater.whatsNew(this@BlackActivity) ?: return@launch
+            AlertDialog.Builder(this@BlackActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("What's new in ${Updater.currentVersion}")
+                .setMessage(notes)
+                .setPositiveButton("OK", null)
+                .show()
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -354,7 +363,11 @@ class BlackActivity : ComponentActivity() {
                     titleText.text = source
                     artistText.text = "Playing"
                 }
-                val fmt = if (s.sampleRate > 0) "Lossless ${s.sampleRate / 1000} kHz" else "Connecting…"
+                val fmt = when {
+                    s.sampleRate <= 0 -> "Connecting…"
+                    s.compressed -> "Compressed ${s.sampleRate / 1000} kHz"
+                    else -> "Lossless ${s.sampleRate / 1000} kHz"
+                }
                 footerText.text = if (SystemClock.elapsedRealtime() < volumeShowUntil) {
                     "Volume ${s.volume}%"
                 } else "$source  ·  $fmt"

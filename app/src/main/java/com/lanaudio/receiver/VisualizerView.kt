@@ -65,6 +65,7 @@ class VisualizerView @JvmOverloads constructor(
     private var phase1 = 0.0
     private var phase2 = 1.7
     private var lastFrame = 0L
+    private var colorShift = 0f
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = rebuildShader()
 
@@ -99,9 +100,9 @@ class VisualizerView @JvmOverloads constructor(
         val e = if (fresh) SpectrumAnalyzer.energy else 0f
         energy += (e - energy) * 0.1f
 
-        // scroll the gradient one width every 20 s
-        val offset = ((now % 20_000L) / 20_000f) * width
-        shaderMatrix.setTranslate(offset, 0f)
+        // Colours flow left to right, about one screen width every 6 s, a little faster when loud.
+        colorShift = (colorShift + (dt * width / 6.0 * (0.7 + 0.8 * energy)).toFloat()) % width
+        shaderMatrix.setTranslate(colorShift, 0f)
         shader?.setLocalMatrix(shaderMatrix)
 
         when (mode) {

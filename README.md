@@ -1,6 +1,6 @@
 # LAN Audio
 
-Stream whatever your Android phone is playing to an Android / Google TV on the same network. The audio is uncompressed 48 kHz / 16-bit stereo PCM over TCP. Nothing leaves your network: no Cast, no Bluetooth, no account.
+Stream whatever your Android phone is playing to an Android / Google TV on the same network. By default the audio is uncompressed 48 kHz / 16-bit stereo PCM over TCP, with an optional compressed (Opus) mode for weaker connections. Nothing leaves your network: no Cast, no Bluetooth, no account.
 
 It's one APK. Installed on a phone, it opens the sender: a now-playing screen with a Start/Stop button for the TV. Installed on a TV, it opens the receiver: a black screen with a now-playing overlay, an optional visualizer, and a small settings card.
 
@@ -48,6 +48,8 @@ Other things on the phone side:
 - **Quick Settings tile and widget:** both can start and stop streaming.
 - **Sleep timer** (30/60/90 min or end of song) and **auto-stop** after the music has been paused for a while.
 - **Wake-on-LAN:** if your TV supports waking over the network, enter its MAC address and Start will try to wake it.
+- **Audio quality:** Lossless (about 1.5 Mbit/s) or Compressed (Opus at 160 kbit/s). Compressed is worth trying if the audio skips on Wi-Fi.
+- **Share logs:** collects the phone's log and, if a TV is connected, the TV's too, and opens the share sheet. Handy when something goes wrong on the TV.
 
 On the TV, any arrow key shows the overlay, and OK opens the on-screen controls and settings. Media keys on the remote control the phone's player. The settings cover how long the info stays up, whether new songs light the screen, the visualizer, colours, keeping the screen on, starting on boot, the latency buffer, paired phones, and updates.
 
@@ -69,7 +71,7 @@ The app can check this repository's GitHub Releases and install a newer APK itse
 3. Install a build that includes the updater on both devices, the usual way.
 4. To ship an update, publish a release on GitHub with a tag like `v2.3.1`. The workflow builds the APK with that version number and attaches it to the release.
 
-Phones check when the app opens, and TVs check every few hours. On Android 12 and newer, updates install without a prompt. Older versions show the normal install screen. The app only downloads from `github.com/<your repo>/releases/download/` over HTTPS.
+Phones check when the app opens, and TVs check every few hours. On Android 12 and newer, updates install without a prompt. Older versions show the normal install screen. The first time the app opens after an update, it shows that release's notes, so write a few lines in the release description. The app only downloads from `github.com/<your repo>/releases/download/` over HTTPS.
 
 The keystore is never committed (`*.keystore` is in `.gitignore`). If you'd rather not keep your debug key on GitHub, create a dedicated release key and change the workflow to use it. Devices with the old build then need one manual reinstall.
 
@@ -103,7 +105,7 @@ Each packet has a 28-byte big-endian header:
 |---|---|---|
 | 0 | 4 | magic `LAUD` |
 | 4 | 1 | version (1) |
-| 5 | 1 | type: 1 PCM, 0x10 song info, 0x11 artwork, 0x12 volume, 0x13 hello, 0x14 command, 0x15 pairing |
+| 5 | 1 | type: 1 PCM, 2 Opus, 0x10 song info, 0x11 artwork, 0x12 volume, 0x13 hello, 0x14 command, 0x15 pairing, 0x16 logs |
 | 6 | 1 | channels |
 | 7 | 1 | flags |
 | 8 | 4 | sample rate |
