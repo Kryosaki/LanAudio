@@ -1,5 +1,7 @@
 # Builds LAN Audio whenever you publish a GitHub Release (tag like v2.4.0)
 # and attaches the APK to that release, where the in-app updater finds it.
+# The file is always called LanAudio.apk, so .../releases/latest/download/LanAudio.apk
+# always points at the newest version.
 #
 # One-time setup: add a repository secret named DEBUG_KEYSTORE_BASE64 containing your
 # Android Studio debug keystore (base64). Builds are then signed with the same key as the apps
@@ -55,17 +57,17 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :app:assembleRelease -PappVersion=${{ steps.ver.outputs.version }}
-          cp app/build/outputs/apk/release/app-release.apk "LanAudio-v${{ steps.ver.outputs.version }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "LanAudio.apk"
 
       - name: Attach APK to the release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: LanAudio-v${{ steps.ver.outputs.version }}.apk
+          files: LanAudio.apk
 
       - name: Keep test build as a workflow artifact
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: LanAudio-v${{ steps.ver.outputs.version }}
-          path: LanAudio-v${{ steps.ver.outputs.version }}.apk
+          path: LanAudio.apk
